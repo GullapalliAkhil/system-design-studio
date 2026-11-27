@@ -897,18 +897,75 @@ textarea {
 .canvas-input {
   position: absolute;
   z-index: 5;
-  width: 260px;
-  min-height: 1.7em;
-  padding: 2px 6px;
-  background: color-mix(in srgb, var(--surface2) 94%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 65%, transparent);
-  border-radius: 7px;
-  outline: none;
+  /* Sized from its content in JS — no fixed box, so however much gets typed,
+     every line stays on screen instead of scrolling out of a short window. */
+  min-width: 10px;
+  /* Nothing that takes part in layout: padding or a border would push the text
+     off the spot the canvas draws it. There is no box at all — you type
+     straight onto the drawing, and the only thing marking the editor is the
+     caret. The <text> underneath is hidden meanwhile, so this *is* the text. */
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
   resize: none;
   overflow: hidden;
+  white-space: pre;
   font-family: inherit;
   line-height: 1.25;
-  box-shadow: 0 0 24px -6px var(--accent);
+  caret-color: var(--accent);
+}
+
+/* Empty, there is nothing on screen but a caret, so the placeholder has to
+   carry the whole affordance — and needs room, measured in the editor's own
+   font size so it is never clipped at any zoom. */
+/* Not `.empty` — the palette already owns that name, and its centred text
+   would quietly land on the editor too. */
+.canvas-input.blank {
+  min-width: 6ch;
+}
+
+.canvas-input::placeholder {
+  color: var(--textFaint);
+  opacity: 1;
+}
+
+/* Size control, floating just above the line being written. */
+.write-hud {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  background: color-mix(in srgb, var(--surface2) 78%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: 0 8px 26px -12px #000;
+}
+
+.write-hud .btn.icon {
+  width: 22px;
+  height: 22px;
+}
+
+.write-size {
+  min-width: 38px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--textMuted);
+  font-variant-numeric: tabular-nums;
+}
+
+.write-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--textFaint);
 }
 
 /* ── Narrow screens ────────────────────────────────── */
@@ -1024,5 +1081,229 @@ textarea {
   .hint-bar {
     max-width: calc(100% - 24px);
     bottom: 62px;
+  }
+}
+
+/* Marks a value that is inherited rather than set on the item itself. */
+.field .tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--textFaint);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.btn.wide {
+  width: 100%;
+  margin-top: 8px;
+}
+
+/* ── The printed sheet ─────────────────────────────── */
+/* There is no server to render a PDF, so printing is the export: the app
+   hides, this document takes the page, and the browser's "Save as PDF" turns
+   it into a file. Everything here is vector and real text, so the result is
+   searchable and scales to any paper size. */
+.sheet {
+  display: none;
+}
+
+@media print {
+  /* Paper is white and the canvas palette is tuned for black, so the whole
+     colour scheme flips rather than printing a black rectangle. */
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+    color: #14161d;
+  }
+
+  /* Diagram fills and borders are the information, not decoration — Chrome
+     drops backgrounds when printing unless told otherwise. */
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Margins only. Naming a size here would take the paper and orientation
+     pickers out of the print dialog, and a wide diagram wants landscape. */
+  @page {
+    margin: 14mm;
+  }
+
+  /* The app's grid would otherwise impose a 52px bar and three columns on the
+     page. Only the sheet survives. */
+  .app {
+    display: block;
+    height: auto;
+    background: #fff;
+    user-select: auto;
+    -webkit-user-select: auto;
+  }
+
+  .topbar,
+  .panel,
+  .stage {
+    display: none !important;
+  }
+
+  .sheet {
+    display: block;
+    font: 11pt/1.55 var(--font-ui);
+    color: #14161d;
+    /* Nothing typed into this app is guaranteed to contain a space, and a
+       single long run would otherwise print off the edge of the paper. */
+    overflow-wrap: anywhere;
+  }
+
+  .sheet-head {
+    padding-bottom: 8px;
+    border-bottom: 1.5px solid #14161d;
+  }
+
+  .sheet-head h1 {
+    margin: 0;
+    font-size: 22pt;
+    letter-spacing: -0.015em;
+  }
+
+  .sheet-meta {
+    margin: 4px 0 0;
+    font-family: var(--font-mono);
+    font-size: 8.5pt;
+    color: #4c566b;
+  }
+
+  /* A section that falls across a page break is harder to read than one that
+     starts a page late. */
+  .sheet-block {
+    margin-top: 16px;
+    break-inside: avoid;
+  }
+
+  .sheet-block h2 {
+    margin: 0 0 7px;
+    font-size: 9pt;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #4c566b;
+  }
+
+  .sheet-block h3 {
+    margin: 10px 0 4px;
+    font-size: 9.5pt;
+    font-weight: 700;
+  }
+
+  .sheet-brief {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  /* The figure gets the page it needs and no more: capped so a tall diagram
+     cannot push every other section onto its own sheet. */
+  .sheet-figure {
+    break-inside: avoid;
+  }
+
+  /* The frame spans the text column; the drawing is centred inside it by the
+     SVG's own `preserveAspectRatio="xMidYMid meet"`, which matters once a tall
+     diagram hits the height cap and no longer fills the width. */
+  .diagram {
+    display: block;
+    width: 100%;
+    max-height: 165mm;
+    margin: 0 auto;
+    border: 1px solid #ccd2de;
+    border-radius: 3mm;
+  }
+
+  /* Writing lifted off the canvas. Each note keeps the line breaks it was
+     typed with, and sits in from the margin so several of them do not read as
+     one run-on paragraph. */
+  .sheet-notes {
+    margin: 0;
+    padding-left: 0;
+    list-style: none;
+  }
+
+  .sheet-notes li {
+    margin-bottom: 7px;
+    padding-left: 9px;
+    border-left: 2px solid #ccd2de;
+    white-space: pre-wrap;
+    break-inside: avoid;
+  }
+
+  .sheet-checks,
+  .sheet-list,
+  .sheet-steps {
+    margin: 0;
+    padding-left: 0;
+    list-style: none;
+  }
+
+  .sheet-checks li,
+  .sheet-list li {
+    margin-bottom: 2px;
+    padding-left: 16px;
+    text-indent: -16px;
+  }
+
+  .tick {
+    margin-right: 5px;
+    font-size: 10.5pt;
+  }
+
+  .sheet-group {
+    break-inside: avoid;
+  }
+
+  .sheet-hint {
+    color: #4c566b;
+  }
+
+  .sheet-note {
+    margin: -3px 0 6px;
+    font-size: 9pt;
+    color: #4c566b;
+  }
+
+  .sheet-steps {
+    counter-reset: hop;
+  }
+
+  .sheet-steps li {
+    margin-bottom: 2px;
+    padding-left: 22px;
+    text-indent: -22px;
+  }
+
+  .sheet-steps li::before {
+    counter-increment: hop;
+    content: counter(hop) ".";
+    display: inline-block;
+    width: 22px;
+    font-family: var(--font-mono);
+    font-size: 9pt;
+    color: #4c566b;
+    text-indent: 0;
+  }
+
+  .sheet-steps .arrow {
+    color: #1b64c4;
+  }
+
+  .sheet-foot {
+    margin-top: 18px;
+    padding-top: 6px;
+    border-top: 1px solid #ccd2de;
+    font-family: var(--font-mono);
+    font-size: 8pt;
+    color: #7b8498;
   }
 }

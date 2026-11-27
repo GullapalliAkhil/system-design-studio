@@ -1,13 +1,26 @@
 import { useCallback, useRef, useState } from "react";
-import { uid } from "./geometry.js";
+import { clamp, uid } from "./geometry.js";
 
 export const STORAGE_KEY = "sysdesign-studio:doc:v1";
 const HISTORY_LIMIT = 80;
+
+/* Text size is a property of the design, not of each note: set it once and
+   every note follows. A note may still be given its own, which then wins. */
+export const DEFAULT_FONT_SIZE = 18;
+export const MIN_FONT_SIZE = 10;
+export const MAX_FONT_SIZE = 48;
+/* What one press of ⌘+ / ⌘− moves by. Two points is small enough to tune a
+   heading against the text under it, large enough to be worth a keystroke. */
+export const FONT_STEP = 2;
+
+/** What a note actually renders at: its own size if it has one, else the design's. */
+export const textSize = (t, doc) => t?.size ?? doc?.fontSize ?? DEFAULT_FONT_SIZE;
 
 export function emptyDoc() {
   return {
     title: "",
     brief: "",
+    fontSize: DEFAULT_FONT_SIZE,
     fr: [],
     nfr: [],
     nodes: [],
@@ -34,6 +47,9 @@ export function normalizeDoc(raw) {
     ...raw,
     title: String(raw.title ?? ""),
     brief: String(raw.brief ?? ""),
+    fontSize: Number.isFinite(raw.fontSize)
+      ? clamp(raw.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE)
+      : DEFAULT_FONT_SIZE,
     fr: asTasks(raw.fr),
     nfr: asTasks(raw.nfr),
     nodes: Array.isArray(raw.nodes) ? raw.nodes : [],

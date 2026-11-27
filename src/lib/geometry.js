@@ -2,6 +2,13 @@ export const NODE_W = 132;
 export const NODE_H = 92;
 export const GRID = 10;
 
+/* Rough metrics for laid-out text, used where measuring the real thing would
+   mean touching the DOM. `CHAR_W` is a deliberate over-estimate of average
+   advance width in the display face; `LINE_H` matches the editor's and the
+   canvas's line spacing exactly. */
+const CHAR_W = 0.55;
+const LINE_H = 1.25;
+
 let counter = 0;
 export const uid = (p = "n") => `${p}${Date.now().toString(36)}${(counter++).toString(36)}`;
 
@@ -119,8 +126,17 @@ export function contentBounds(doc, padding = 60) {
     push(s.x + s.w, s.y + s.h);
   }
   for (const t of doc.texts) {
-    push(t.x, t.y - t.size);
-    push(t.x + Math.max(120, t.text.length * t.size * 0.55), t.y + t.size);
+    // Notes without their own size follow the design's.
+    const s = t.size ?? doc.fontSize ?? 16;
+    /* Per line, not per note. Measuring the whole string as one line reports a
+       five-word note written over four lines as something two thousand pixels
+       wide, which drags the bounds sideways — zoom-to-fit pulls back to nothing
+       and the printed diagram shrinks to a strip to fit that empty width. */
+    const lines = String(t.text ?? "").split("\n");
+    const widest = Math.max(...lines.map((l) => l.length));
+    push(t.x, t.y - s);
+    // The anchor is the first line's baseline, so the block hangs below it.
+    push(t.x + widest * s * CHAR_W, t.y + (lines.length - 1) * s * LINE_H + s * 0.25);
   }
   for (const d of doc.drawings) for (const [x, y] of d.points) push(x, y);
   if (!pts.length) return { x: 0, y: 0, w: 1200, h: 800 };
@@ -134,6 +150,51 @@ export function contentBounds(doc, padding = 60) {
     w: Math.max(200, Math.max(...xs) + padding - minX),
     h: Math.max(200, Math.max(...ys) + padding - minY),
   };
+}
+
+/**
+ * Somewhere to drop a new component so it lands neither on top of an existing
+ * one nor off the edge of what you are looking at.
+ *
+ * Scans the visible canvas in reading order first, so additions fill the space
+ * you can actually see; only once that is full does it spiral outwards from the
+ * middle. `view` is the visible region in world coordinates.
+ */
+export function freeSpot(boxes, view, w = NODE_W, h = NODE_H, gap = 24) {
+  const clear = (x, y) =>
+    !boxes.some(
+      (b) => x < b.x + b.w + gap && x + w + gap > b.x && y < b.y + b.h + gap && y + h + gap > b.y
+    );
+  /* Step and origin both land on the grid, so the caller's snapTo() cannot
+     nudge a placement off its slot — that shortens the gap to the neighbour
+     just enough to fail the clearance test and skip the slot entirely. */
+  const stepX = Math.ceil((w + gap) / GRID) * GRID;
+  const stepY = Math.ceil((h + gap) / GRID) * GRID;
+  const onGrid = (v) => Math.ceil(v / GRID) * GRID;
+  const pad = 24;
+
+  for (let y = onGrid(view.y + pad); y + h <= view.y + view.h - pad; y += stepY) {
+    for (let x = onGrid(view.x + pad); x + w <= view.x + view.w - pad; x += stepX) {
+      if (clear(x, y)) return { x, y };
+    }
+  }
+
+  // Nothing free on screen — ring outwards from the centre of the view so the
+  // new component still lands as close to it as possible.
+  const cx = view.x + view.w / 2 - w / 2;
+  const cy = view.y + view.h / 2 - h / 2;
+  for (let ring = 1; ring < 60; ring++) {
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        // Only the ring's edge; everything inside was covered by earlier rings.
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        const x = cx + dx * stepX;
+        const y = cy + dy * stepY;
+        if (clear(x, y)) return { x, y };
+      }
+    }
+  }
+  return { x: cx, y: cy };
 }
 
 /** Bounding box of a freehand stroke, or null if it has no points. */
@@ -172,6 +233,27 @@ export function containsBox(box) {
   }
   return (x, y, w = 0, h = 0) =>
     x >= box.x && y >= box.y && x + w <= box.x + box.w && y + h <= box.y + box.h;
+}
+
+/**
+ * Is this note a caption for one of the shapes rather than loose prose?
+ *
+ * Writing inside a box, or on the line or two directly under it, is how an
+ * otherwise empty rectangle or circle gets named — it reads as part of the
+ * drawing and has to travel with it. Writing anywhere else is commentary and
+ * can be lifted out of the picture and set as text.
+ */
+export function shapeCaption(t, shapes, size = 16) {
+  return shapes.some((s) => {
+    if (containsBox(s)(t.x, t.y)) return true;
+    /* Or on the next line or two down, starting within the width of the
+       outline. The anchor being measured is the first line's baseline, which
+       already sits a full line below where the writing begins, so the reach
+       has to allow for that before it allows for any gap. */
+    const reach = Math.max(40, size * 2.75);
+    const under = t.y > s.y + s.h && t.y <= s.y + s.h + reach;
+    return under && t.x >= s.x - 24 && t.x <= s.x + s.w;
+  });
 }
 
 /** Douglas–Peucker-lite: drop points that sit almost on the previous segment. */

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../icons.jsx";
 import { TYPE_INDEX } from "../catalog.js";
 import { T, PALETTE } from "../theme.js";
+import { FONT_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE, textSize } from "../lib/doc.js";
 import {
   clamp,
   containsBox,
@@ -22,6 +23,25 @@ const MAX_K = 4;
    during a run. Low enough to read as background, high enough to still see
    the shape of what is coming. */
 const DIM = 0.2;
+
+/* Where the first line's baseline sits inside its line box, as a fraction of
+   the font size: half the leading (line-height 1.25) plus the ascent. Lines the
+   editor up with the baseline the canvas draws its <text> on. */
+const BASELINE = 0.925;
+
+/* Grow the editor to exactly what has been typed. Soft wrapping is off, so the
+   box shows precisely what the canvas will render, and height always covers
+   every line — a fixed box scrolls the earlier ones out of sight as you type.
+   Width is capped to the space left on the stage; height never is. */
+function autosize(el, maxW) {
+  if (!el) return;
+  el.style.width = "0px";
+  el.style.height = "0px";
+  // +2 leaves room for the caret sitting past the last glyph.
+  const w = el.scrollWidth + 2;
+  el.style.width = `${maxW > 0 ? Math.min(w, maxW) : w}px`;
+  el.style.height = `${el.scrollHeight}px`;
+}
 
 /* One marker per palette colour — SVG markers can't inherit `stroke`. */
 const MARKERS = PALETTE.map((c, i) => ({ id: `arw${i}`, color: c }));
@@ -61,8 +81,12 @@ export default function Canvas({
     hasFocus.current = false;
     if (!editing) return;
     const id = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      // Caret at the end rather than selecting everything: reopening a note to
+      // add a line shouldn't leave all of it one keystroke from being replaced.
+      el.selectionStart = el.selectionEnd = el.value.length;
     });
     return () => cancelAnimationFrame(id);
   }, [editing]);
@@ -103,7 +127,7 @@ export default function Canvas({
       x: snapTo(p.x, snap),
       y: snapTo(p.y, snap),
       text: "",
-      size: 16,
+      // No size of its own: it follows the design's until given one.
       color: T.text,
     };
     update((d) => ({ texts: [...d.texts, item] }));
@@ -198,6 +222,12 @@ export default function Canvas({
       tryConnect(node.id);
       return;
     }
+    // The whole canvas is writable, components included — the text tool should
+    // not stop working just because something is already drawn there.
+    if (tool === "text") {
+      createTextAt(toWorld(e));
+      return;
+    }
     if (tool !== "select") return;
     setSel({ kind: "node", id: node.id });
     const p = toWorld(e);
@@ -233,6 +263,17 @@ export default function Canvas({
     e.stopPropagation();
     if (tool === "edge") {
       if (kind === "shape") tryConnect(item.id);
+      return;
+    }
+    if (tool === "text") {
+      // Clicking existing writing opens it rather than stacking a second
+      // label on top of it; anywhere else starts a new one.
+      if (kind === "text") {
+        setSel({ kind, id: item.id });
+        setEditing(item.id);
+      } else {
+        createTextAt(toWorld(e));
+      }
       return;
     }
     if (tool !== "select") return;
@@ -356,6 +397,37 @@ export default function Canvas({
   const boxById = Object.fromEntries([...doc.nodes, ...doc.shapes].map((o) => [o.id, o]));
   const isSel = (kind, id) => sel && sel.kind === kind && sel.id === id;
   const editingText = doc.texts.find((t) => t.id === editing) || null;
+  const editSize = textSize(editingText, doc);
+
+  /* Where the editor sits on screen: its own world point, mapped through the
+     view. The first line's baseline is the anchor, so the box has to be lifted
+     by the ascent to put that baseline where the canvas draws it. */
+  const editAt = editingText
+    ? {
+        left: editingText.x * view.k + view.x,
+        top: editingText.y * view.k + view.y - BASELINE * editSize * view.k,
+      }
+    : null;
+
+  /* Resize this note alone. `null` hands it back to the design's size. Not an
+     undo point of its own — nudging the size mid-sentence belongs to the same
+     edit as the sentence. */
+  function resizeNote(next) {
+    const size = next == null ? null : clamp(Math.round(next), MIN_FONT_SIZE, MAX_FONT_SIZE);
+    update(
+      (d) => ({ texts: d.texts.map((t) => (t.id === editing ? { ...t, size } : t)) }),
+      false
+    );
+  }
+
+  /* Resize before paint, so the box never flashes at the wrong size — and on
+     every input, zoom or undo that can change what it has to hold. */
+  useLayoutEffect(() => {
+    if (!editingText) return;
+    const stage = svgRef.current?.getBoundingClientRect();
+    const left = editingText.x * view.k + view.x;
+    autosize(inputRef.current, stage ? stage.width - left - 16 : 0);
+  }, [editingText, editSize, view.k, view.x, svgRef]);
 
   /* ── Request walkthrough ─────────────────────────── */
   const live = flow && flow.total ? flow : null;
@@ -699,13 +771,19 @@ export default function Canvas({
             );
           })}
 
-          {doc.texts.map((t) => (
+          {doc.texts.map((t) => {
+            const size = textSize(t, doc);
+            return (
             <text
               key={t.id}
               x={t.x}
               y={t.y}
-              fontSize={t.size}
+              fontSize={size}
               fill={isSel("text", t.id) ? T.accent : t.color}
+              /* SVG collapses runs of whitespace by default, which would quietly
+                 strip indentation and double spaces the moment a note was
+                 committed. Keep what was actually typed. */
+              xmlSpace="preserve"
               style={{
                 cursor: "move",
                 // Hidden while its editor is open so the two don't overlap.
@@ -718,12 +796,16 @@ export default function Canvas({
               {String(t.text)
                 .split("\n")
                 .map((line, i) => (
-                  <tspan key={i} x={t.x} dy={i ? t.size * 1.25 : 0}>
-                    {line}
+                  <tspan key={i} x={t.x} dy={i ? size * 1.25 : 0}>
+                    {/* An empty tspan has no glyph for the dy to position, so a
+                        blank line would collapse and the ones after it slide up.
+                        A non-breaking space holds the line open. */}
+                    {line === "" ? " " : line}
                   </tspan>
                 ))}
             </text>
-          ))}
+            );
+          })}
 
           {/* The request in transit. Drawn after the diagram so it reads as
               travelling over it rather than being part of it. */}
@@ -783,12 +865,23 @@ export default function Canvas({
       {editingText ? (
         <textarea
           ref={inputRef}
-          className="canvas-input"
+          /* Empty, the editor is a bare caret on black with nothing to say it
+             is there. The placeholder is the only thing standing in for the
+             box that used to frame it. */
+          className={`canvas-input${editingText.text ? "" : " blank"}`}
+          placeholder="Write…"
+          // No soft wrapping: lines break where they were typed, so the editor
+          // and the canvas agree on where every line ends.
+          wrap="off"
+          spellCheck="false"
           style={{
-            left: editingText.x * view.k + view.x,
-            top: (editingText.y - editingText.size) * view.k + view.y,
-            fontSize: editingText.size * view.k,
+            left: editAt.left,
+            top: editAt.top,
+            fontSize: editSize * view.k,
             color: editingText.color,
+            // Matches the glow the canvas draws on committed text, so nothing
+            // changes appearance at the moment you finish typing.
+            textShadow: `0 0 ${6 * view.k}px ${editingText.color}55`,
           }}
           onFocus={() => {
             hasFocus.current = true;
@@ -804,14 +897,69 @@ export default function Canvas({
           }
           onBlur={stopEditing}
           onKeyDown={(ev) => {
-            // Enter commits, Shift+Enter adds a line.
-            if (ev.key === "Escape" || (ev.key === "Enter" && !ev.shiftKey)) {
+            /* Enter breaks the line, the way it does in any text editor.
+               Escape — or clicking away — is what finishes the note. */
+            if (ev.key === "Escape") {
               ev.preventDefault();
               ev.currentTarget.blur();
+              ev.stopPropagation();
+              return;
+            }
+            /* Size without leaving the keyboard, same keys every editor uses
+               for it. ⌘0 gives the note back to the design's size. */
+            const mod = ev.metaKey || ev.ctrlKey;
+            if (mod && (ev.key === "+" || ev.key === "=")) {
+              ev.preventDefault();
+              resizeNote(editSize + FONT_STEP);
+            } else if (mod && (ev.key === "-" || ev.key === "_")) {
+              ev.preventDefault();
+              resizeNote(editSize - FONT_STEP);
+            } else if (mod && ev.key === "0") {
+              ev.preventDefault();
+              resizeNote(null);
             }
             ev.stopPropagation();
           }}
         />
+      ) : null}
+
+      {/* Size, where the writing is. The Inspector has the same control, but
+          looking away from the sentence to find it is the slow way round.
+          preventDefault on pointer-down keeps the focus — and so the editor —
+          from closing the moment a button is pressed. */}
+      {editingText ? (
+        <div
+          className="write-hud"
+          style={{ left: Math.max(8, editAt.left), top: Math.max(8, editAt.top - 36) }}
+          onPointerDown={(ev) => ev.preventDefault()}
+        >
+          <button
+            className="btn icon"
+            title="Smaller (⌘−)"
+            disabled={editSize <= MIN_FONT_SIZE}
+            onClick={() => resizeNote(editSize - FONT_STEP)}
+          >
+            −
+          </button>
+          <span className="write-size">{editSize}px</span>
+          <button
+            className="btn icon"
+            title="Bigger (⌘+)"
+            disabled={editSize >= MAX_FONT_SIZE}
+            onClick={() => resizeNote(editSize + FONT_STEP)}
+          >
+            +
+          </button>
+          {editingText.size == null ? (
+            <span className="write-tag" title="This note follows the design's text size">
+              design
+            </span>
+          ) : (
+            <button className="btn icon" title="Follow the design's size again (⌘0)" onClick={() => resizeNote(null)}>
+              ↺
+            </button>
+          )}
+        </div>
       ) : null}
     </>
   );

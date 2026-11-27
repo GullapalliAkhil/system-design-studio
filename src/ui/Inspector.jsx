@@ -1,6 +1,7 @@
 import { TYPE_INDEX } from "../catalog.js";
 import { PALETTE } from "../theme.js";
 import Requirements from "./Requirements.jsx";
+import { DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, textSize } from "../lib/doc.js";
 
 function Swatches({ value, onPick }) {
   return (
@@ -43,6 +44,19 @@ function Body({ doc, update, sel, onDelete }) {
               onChange={(e) => update({ brief: e.target.value }, false)}
             />
           </div>
+          {/* The design's text size. Every note follows it unless it has been
+              given one of its own in the note's own panel. */}
+          <div className="field">
+            <label>Text size — {doc.fontSize ?? DEFAULT_FONT_SIZE}px</label>
+            <input
+              type="range"
+              min={MIN_FONT_SIZE}
+              max={MAX_FONT_SIZE}
+              value={doc.fontSize ?? DEFAULT_FONT_SIZE}
+              onChange={(e) => update({ fontSize: Number(e.target.value) }, false)}
+            />
+            <p className="meta">Applies to every note without its own size.</p>
+          </div>
           <p className="meta">
             <b>{doc.nodes.length}</b> components · <b>{doc.edges.length}</b> connections ·{" "}
             <b>{doc.texts.length}</b> notes
@@ -84,15 +98,25 @@ function Body({ doc, update, sel, onDelete }) {
               <label>Text</label>
               <textarea rows="3" value={item.text} onChange={(e) => patch({ text: e.target.value }, false)} />
             </div>
+            {/* Follows the design's size until you move this slider, which
+                pins it to this note alone. */}
             <div className="field">
-              <label>Size — {item.size}px</label>
+              <label>
+                Size — {textSize(item, doc)}px
+                {item.size == null ? <span className="tag">from design</span> : null}
+              </label>
               <input
                 type="range"
-                min="10"
-                max="48"
-                value={item.size}
+                min={MIN_FONT_SIZE}
+                max={MAX_FONT_SIZE}
+                value={textSize(item, doc)}
                 onChange={(e) => patch({ size: Number(e.target.value) }, false)}
               />
+              {item.size == null ? null : (
+                <button className="btn wide" onClick={() => patch({ size: null })}>
+                  Follow design size ({doc.fontSize ?? DEFAULT_FONT_SIZE}px)
+                </button>
+              )}
             </div>
           </>
         ) : null}

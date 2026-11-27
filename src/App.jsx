@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Palette from "./ui/Palette.jsx";
 import Canvas from "./ui/Canvas.jsx";
 import Inspector from "./ui/Inspector.jsx";
 import FlowBar from "./ui/FlowBar.jsx";
+import Sheet from "./ui/Sheet.jsx";
 import { TYPE_INDEX } from "./catalog.js";
 import { T } from "./theme.js";
 import { emptyDoc, loadDoc, saveDoc, useDoc } from "./lib/doc.js";
-import { NODE_H, NODE_W, clamp, contentBounds, snapTo, uid } from "./lib/geometry.js";
+import { NODE_H, NODE_W, clamp, contentBounds, freeSpot, snapTo, uid } from "./lib/geometry.js";
 import { buildFlow, useFlow } from "./lib/flow.js";
 
 const TOOLS = [
@@ -30,6 +32,7 @@ export default function App() {
   const [curved, setCurved] = useState(true);
   const [directed, setDirected] = useState(true); // default for newly drawn edges
   const [flowOn, setFlowOn] = useState(false);
+  const [printing, setPrinting] = useState(false);
 
   // The walkthrough is derived from the diagram, so it re-plans whenever the
   // graph changes rather than being a second thing to keep in sync.
@@ -50,13 +53,20 @@ export default function App() {
   function addNode(type) {
     const meta = TYPE_INDEX[type] || {};
     const r = svgRef.current.getBoundingClientRect();
-    // Stagger repeated adds so they don't stack in one spot.
-    const off = (doc.nodes.length % 6) * 20;
+    // What the canvas is currently showing, in world coordinates. New
+    // components fill the visible space instead of piling onto one spot.
+    const visible = {
+      x: -view.x / view.k,
+      y: -view.y / view.k,
+      w: r.width / view.k,
+      h: r.height / view.k,
+    };
+    const spot = freeSpot([...doc.nodes, ...doc.shapes], visible);
     const node = {
       id: uid("n"),
       type,
-      x: snapTo((r.width / 2 - view.x) / view.k - NODE_W / 2 + off, snap),
-      y: snapTo((r.height / 2 - view.y) / view.k - NODE_H / 2 + off, snap),
+      x: snapTo(spot.x, snap),
+      y: snapTo(spot.y, snap),
       w: NODE_W,
       h: NODE_H,
       label: meta.name || type,
@@ -92,6 +102,31 @@ export default function App() {
     const k = clamp(Math.min(r.width / b.w, r.height / b.h), 0.15, 2);
     setView({ k, x: r.width / 2 - (b.x + b.w / 2) * k, y: r.height / 2 - (b.y + b.h / 2) * k });
   }
+
+  /* ── Export ────────────────────────────────────────── */
+  /* There is no server to render a PDF, so the browser's own print pipeline is
+     the export: a hidden sheet, a print stylesheet, and "Save as PDF" in the
+     dialog. The output is vector and its text is real text — searchable and
+     selectable — which no canvas-to-image route would give.
+
+     The sheet is only in the DOM while printing, so an export never costs the
+     canvas a second copy of every node. `beforeprint` is what both paths go
+     through, the button and the browser's own ⌘P, and flushSync is what makes
+     React commit it before the page is laid out for paper. */
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+    };
+  }, []);
+
+  /* The sheet is drawn from the document alone, so a selection or a flow run
+     in progress has no effect on it — nothing to tidy up first. */
+  const exportPdf = () => window.print();
 
   function clearAll() {
     if (doc.nodes.length && !confirm("Clear the whole canvas? This can still be undone with ⌘Z.")) return;
@@ -203,6 +238,9 @@ export default function App() {
         >
           ⏱ Flow
         </button>
+        <button className="btn" title="Save the whole design as a PDF (⌘P)" onClick={exportPdf}>
+          ⎙ PDF
+        </button>
         <button className="btn danger" onClick={clearAll}>
           Clear
         </button>
@@ -260,6 +298,9 @@ export default function App() {
       </div>
 
       <Inspector doc={doc} update={update} sel={sel} onDelete={deleteSelection} />
+
+      {/* Mounted only for the duration of a print. */}
+      {printing ? <Sheet doc={doc} curved={curved} /> : null}
     </div>
   );
 }

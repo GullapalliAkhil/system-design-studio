@@ -45,7 +45,10 @@ flowchart TD
   App --> Palette
   App --> Canvas
   App --> Inspector
+  App --> Sheet
   Inspector --> Requirements
+  Sheet --> Diagram
+  Sheet --> flow
 
   App --> doc[lib/doc.js]
   App --> geo[lib/geometry.js]
@@ -74,6 +77,8 @@ flowchart TD
 | `ui/Inspector.jsx` | Right panel. Properties for the current selection, or the design brief. |
 | `ui/Requirements.jsx` | Collapsible FR/NFR checklists, rendered inside the Inspector. |
 | `ui/FlowBar.jsx` | Transport controls for the request walkthrough. |
+| `ui/Sheet.jsx` | The design as a printable document. Mounted only while printing. |
+| `ui/Diagram.jsx` | The diagram as a flat picture — no interaction, paper palette. What `Sheet` puts on the page. |
 | `lib/flow.js` | Turns the diagram into an ordered list of hops, and drives playback. |
 | `catalog.js` | The component library: 38 concepts + 27 brands, and `TYPE_INDEX` for lookup by type. |
 | `icons.jsx` / `logos.jsx` | SVG marks. `<Icon>` resolves a type to either a brand logo or a generic icon. |
@@ -95,11 +100,12 @@ One object holds everything the user has made. Every list is an array of items w
 {
   title: "",       // design brief
   brief: "",
+  fontSize: 18,    // the design's text size; notes follow it unless they carry their own
   fr:      [],     // { id, text, done }  functional requirements
   nfr:     [],     // { id, text, done }  non-functional requirements
   nodes:   [],     // { id, type, x, y, w, h, label, color }
   edges:   [],     // { id, from, to, label, color, dashed, directed }
-  texts:   [],     // { id, x, y, text, size, color }
+  texts:   [],     // { id, x, y, text, color, size? }  size absent = follows fontSize
   shapes:  [],     // { id, kind: "rect"|"ellipse", x, y, w, h, color, dashed, label }
   drawings:[],     // { id, points: [[x,y], …], color, width }
   notes:   [],     // vestigial — nothing reads or writes this
@@ -234,7 +240,8 @@ the things you most need to click are the easiest to hit:
 | Nodes | The primary objects. |
 | Texts | Labels should never be hidden. |
 | Draft | The in-progress rectangle/ellipse/stroke being dragged out. |
-| *(outside the SVG)* Text editor | An HTML `<textarea>` positioned over everything. |
+| *(outside the SVG)* Text editor | An HTML `<textarea>` positioned over everything. No box of its own — you type straight onto the drawing, so a placeholder is what marks an empty one. |
+| *(outside the SVG)* Size control | Floats above the line being written. `preventDefault` on pointer-down, or pressing a button would blur the editor shut. ⌘+ / ⌘− / ⌘0 do the same from the keyboard. |
 
 Two hit-testing details that look odd but are deliberate:
 
@@ -344,7 +351,56 @@ GitHub's first-party Pages actions using OIDC — no deploy branch, no tokens.
 
 ---
 
-## 11. Decisions worth knowing
+## 11. Export to PDF
+
+**⎙ PDF** saves the whole design to paper. There is no server to render a file,
+so the export *is* the browser's print pipeline: `window.print()` → the browser's
+own "Save as PDF". The output is vector and its text is still text — searchable,
+selectable, and sharp at any size, which no canvas-to-image route would give.
+
+Three pieces:
+
+- `ui/Sheet.jsx` — the design as a **document** rather than a canvas. Its
+  sections run in the order a design is read in: title and brief, then
+  **Functional Requirements**, **Non-Functional Requirements**, **Diagram**,
+  **Notes**, **Components** grouped by category, and the **Request Walkthrough**
+  as numbered hops. Everything is derived from `doc`, so there is nothing extra
+  to author before exporting and nothing stored that could drift from the
+  diagram. Empty sections are left out.
+
+  **Writing is printed once.** `shapeCaption()` splits `doc.texts` in two: a
+  note written inside a shape, or on the line or two under it, is what names an
+  otherwise empty rectangle or circle, so it stays in the figure. Everything
+  else is a note — lifted out of the picture and set under **Notes** as text
+  that can be selected, searched and quoted. The figure is framed without the
+  notes it does not draw, or the diagram would shrink to leave room for writing
+  that is no longer there.
+- `ui/Diagram.jsx` — the diagram as a flat picture. Its `viewBox` is
+  `contentBounds(doc)`, so what prints is the **whole** diagram regardless of
+  where the canvas was panned or zoomed to.
+- The `@media print` block in `styles.css` — hides the app shell, sets `@page`,
+  and forces `print-color-adjust: exact` so Chrome keeps the fills.
+
+**Why the sheet is not simply the canvas.** `Canvas.jsx` renders the same
+objects, but almost every element it draws carries interaction with it: fat
+transparent hit areas, cursors, armed-endpoint styling, flow dimming. None of
+that belongs on paper, and the live SVG is sized to a viewport rather than to
+its content. What the two genuinely share — `edgeGeometry`, `wrapText`,
+`contentBounds`, the icon set — was already factored out, so `Diagram` is a
+renderer and nothing else.
+
+**Why the palette flips.** `theme.js` is tuned to glow against true black. The
+same colours on white are washed out and, at 11px label sizes, barely legible —
+and `T.text` is near-white, so a note would print invisibly. `onPaper()` maps
+the two text tokens onto the paper's own ink and darkens everything else enough
+to hold its hue on white.
+
+**Mounting.** The sheet is in the DOM only while printing, so an export never
+costs the canvas a second copy of every node. Both the button and the browser's
+own ⌘P go through `beforeprint`; `flushSync` is what makes React commit the
+sheet before the page is laid out for paper. `afterprint` takes it back down.
+
+---
 
 ## 12. The request walkthrough
 
