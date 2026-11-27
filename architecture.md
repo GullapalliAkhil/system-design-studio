@@ -139,6 +139,7 @@ All shared state lives in `App`. Everything else is local and disposable.
 | `doc` | `App` via `useDoc` | Three panels read it; the Canvas and Inspector both write it. |
 | `view` `{x, y, k}` | `App` | Pan/zoom. The HUD buttons change it, the Canvas changes it, and both must agree. |
 | `tool` | `App` | The toolbar sets it, the Canvas and the CSS cursor read it. |
+| `labelScale` | `doc` | How big the diagram writes its own labels, 75–200%. Separate from `fontSize`, which is the notes: zoomed out to fit a whole design, the labels are what stops being readable first, and they are the part you cannot retype larger. Both renderers multiply their hardcoded sizes by it. |
 | `paletteOpen` | `App` | The palette folds away for canvas room (⌥1). The grid column collapses to `0`, so the way back is a handle fixed over the canvas rather than a child of a column with no width. |
 | `flowPath` | `App` | Which run plays, success or failure. `buildFlow` re-plans from it. |
 | `sel` `{kind, id}` | `App` | Set by the Canvas, read by the Inspector. This is the link between the two panels. |
@@ -303,12 +304,21 @@ flowchart TD
   ED -->|yes| NOOP[ignore — let it commit via blur]
   ED -->|no| DC{second quick click<br/>and select tool?}
   DC -->|yes| TXT[createTextAt]
-  DC -->|no| TOOL{active tool}
+  DC -->|no| SHIFT{Shift held?}
+  SHIFT -->|yes| ALL[drag the whole drawing]
+  SHIFT -->|no| TOOL{active tool}
   TOOL -->|select / pan / Alt| PAN[start pan drag]
   TOOL -->|rect / ellipse| SH[start shape draft]
   TOOL -->|pen| PEN[start stroke]
   TOOL -->|text| TXT
 ```
+
+**Shift-drag moves the drawing, not the view.** Panning changes what you are
+looking *through*; this changes what you are looking *at*, which is what you
+want when a design has drifted into a corner or needs room made beside it. It
+reuses the group-box machinery — positions captured once on pointer-down, one
+`snapshot()` for the whole gesture, the offset snapped once rather than per
+item so the drawing keeps its relationship to the grid.
 
 Connecting is a two-click state machine: `pending` holds the first endpoint, and the
 node whose id matches renders with a dashed accent outline so you can see what's armed.

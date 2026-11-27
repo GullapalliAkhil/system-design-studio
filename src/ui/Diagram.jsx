@@ -1,13 +1,13 @@
 import { Icon } from "../icons.jsx";
 import { TYPE_INDEX } from "../catalog.js";
 import { PAPER, T, mix, onPaper } from "../theme.js";
-import { OUTCOME_MARK, textSize } from "../lib/doc.js";
+import { OUTCOME_MARK, labelScale, textSize } from "../lib/doc.js";
 import {
   contentBounds,
   edgeGeometry,
   edgeLanes,
   pointOnEdge,
-  stepAt,
+  stepPin,
   strokePath,
   wrapText,
 } from "../lib/geometry.js";
@@ -35,6 +35,8 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
   const b = contentBounds(shown, padding);
   const boxById = Object.fromEntries([...doc.nodes, ...doc.shapes].map((o) => [o.id, o]));
   const lanes = edgeLanes(doc.edges);
+  // The diagram's own labels scale together, on paper as on the canvas.
+  const ls = labelScale(doc);
 
   // One arrowhead per colour actually used — markers cannot inherit `stroke`.
   const heads = [...new Set(doc.edges.map((e) => onPaper(e.color || T.textMuted)))];
@@ -97,7 +99,7 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
               />
             )}
             {s.label ? (
-              <text x={s.x + 10} y={s.y - 6} fontSize="12" fill={stroke}>
+              <text x={s.x + 10} y={s.y - 6 * ls} fontSize={12 * ls} fill={stroke}>
                 {s.label}
               </text>
             ) : null}
@@ -124,7 +126,7 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
         const g = edgeGeometry(a, z, curved, lanes.get(e.id) || 0);
         const color = onPaper(e.color || T.textMuted);
         const plate = [OUTCOME_MARK[e.outcome] || "", e.path || e.label].filter(Boolean).join(" ");
-        const pin = Number.isFinite(e.step) ? pointOnEdge(g, stepAt(g)) : null;
+        const pin = Number.isFinite(e.step) ? stepPin(g, ls) : null;
         return (
           <g key={e.id}>
             <path
@@ -140,18 +142,18 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
               <>
                 {/* The label has to punch a hole in the line it sits on. */}
                 <rect
-                  x={g.mid.x - plate.length * 3.2 - 5}
-                  y={g.mid.y - 9}
-                  width={plate.length * 6.4 + 10}
-                  height="18"
-                  rx="4"
+                  x={g.mid.x - (plate.length * 3.2 + 5) * ls}
+                  y={g.mid.y - 9 * ls}
+                  width={(plate.length * 6.4 + 10) * ls}
+                  height={18 * ls}
+                  rx={4 * ls}
                   fill={PAPER.canvas}
                   stroke={e.outcome ? color : PAPER.border}
                 />
                 <text
                   x={g.mid.x}
-                  y={g.mid.y + 4}
-                  fontSize="11"
+                  y={g.mid.y + 4 * ls}
+                  fontSize={11 * ls}
                   fill={e.outcome ? color : PAPER.textMuted}
                   textAnchor="middle"
                 >
@@ -163,8 +165,8 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
                 and after the plate, so a long label cannot hide it. */}
             {pin ? (
               <>
-                <circle cx={pin.x} cy={pin.y} r="9" fill={PAPER.canvas} stroke={color} strokeWidth="1.2" />
-                <text x={pin.x} y={pin.y + 4} fontSize="10" fill={color} textAnchor="middle" fontWeight="700">
+                <circle cx={pin.x} cy={pin.y} r={9 * ls} fill={PAPER.canvas} stroke={color} strokeWidth="1.2" />
+                <text x={pin.x} y={pin.y + 4 * ls} fontSize={10 * ls} fill={color} textAnchor="middle" fontWeight="700">
                   {e.step}
                 </text>
               </>
@@ -192,12 +194,12 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
               strokeWidth="1.3"
             />
             <Icon type={n.type} color={color} x={n.x + (n.w - 36) / 2} y={n.y + 11} size={36} />
-            {wrapText(label, n.w - 14, 11, 2).map((ln, i) => (
+            {wrapText(label, n.w - 14, 11 * ls, 2).map((ln, i) => (
               <text
                 key={i}
                 x={n.x + n.w / 2}
-                y={n.y + 62 + i * 13}
-                fontSize="11"
+                y={n.y + 62 + i * 13 * ls}
+                fontSize={11 * ls}
                 fill={PAPER.text}
                 textAnchor="middle"
               >

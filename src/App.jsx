@@ -17,7 +17,7 @@ const APP_TITLE = typeof document === "undefined" ? "System Design Studio" : doc
 
 const TOOLS = [
   { id: "select", key: "v", glyph: "↖", title: "Select / move (V)" },
-  { id: "pan", key: "h", glyph: "✋", title: "Pan (H) — or hold Alt" },
+  { id: "pan", key: "h", glyph: "✋", title: "Pan (H) — or hold Alt. ⇧-drag moves the diagram itself" },
   { id: "edge", key: "e", glyph: "⟶", title: "Connect two components (E)" },
   { id: "text", key: "t", glyph: "T", title: "Text (T)" },
   { id: "rect", key: "r", glyph: "▭", title: "Group box (R)" },
@@ -322,6 +322,11 @@ export default function App() {
         {!flowOn && tool === "edge" ? (
           <div className="hint-bar">
             Click the source component, then the target. <b>Esc</b> to cancel.
+          </div>
+        ) : null}
+        {!flowOn && tool === "pan" ? (
+          <div className="hint-bar">
+            Dragging moves the view. Hold <b>⇧</b> to move the whole diagram instead.
           </div>
         ) : null}
         {!flowOn && tool === "select" && !doc.nodes.length && !doc.texts.length ? (

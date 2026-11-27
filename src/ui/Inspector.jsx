@@ -1,7 +1,16 @@
 import { TYPE_INDEX } from "../catalog.js";
 import { PALETTE, T } from "../theme.js";
 import Requirements from "./Requirements.jsx";
-import { DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, OUTCOMES, textSize } from "../lib/doc.js";
+import {
+  DEFAULT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MAX_LABEL_SCALE,
+  MIN_FONT_SIZE,
+  MIN_LABEL_SCALE,
+  OUTCOMES,
+  labelScale,
+  textSize,
+} from "../lib/doc.js";
 
 function Swatches({ value, onPick }) {
   return (
@@ -60,6 +69,21 @@ function Body({ doc, update, sel, onDelete }) {
               onChange={(e) => update({ fontSize: Number(e.target.value) }, false)}
             />
             <p className="meta">Applies to every note without its own size.</p>
+          </div>
+          {/* The diagram's own writing — component names, connection labels,
+              step numbers. Separate from the notes, because zoomed out to fit
+              a whole design these are what stop being readable first. */}
+          <div className="field">
+            <label>Label size — {Math.round(labelScale(doc) * 100)}%</label>
+            <input
+              type="range"
+              min={MIN_LABEL_SCALE * 100}
+              max={MAX_LABEL_SCALE * 100}
+              step="5"
+              value={labelScale(doc) * 100}
+              onChange={(e) => update({ labelScale: Number(e.target.value) / 100 }, false)}
+            />
+            <p className="meta">Component and connection labels, everywhere — on screen and in the PDF.</p>
           </div>
           <p className="meta">
             <b>{doc.nodes.length}</b> components · <b>{doc.edges.length}</b> connections ·{" "}

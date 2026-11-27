@@ -16,6 +16,18 @@ export const FONT_STEP = 2;
 /** What a note actually renders at: its own size if it has one, else the design's. */
 export const textSize = (t, doc) => t?.size ?? doc?.fontSize ?? DEFAULT_FONT_SIZE;
 
+/* Everything the drawing writes for itself — component names, connection
+   labels, step numbers — scales together, separately from the notes. Zoomed
+   out to fit a whole design, the labels are what stops being readable first,
+   and they are the part you cannot simply retype larger. */
+export const DEFAULT_LABEL_SCALE = 1;
+export const MIN_LABEL_SCALE = 0.75;
+export const MAX_LABEL_SCALE = 2;
+
+/** The multiplier the diagram's own labels render at. */
+export const labelScale = (doc) =>
+  clamp(Number(doc?.labelScale) || DEFAULT_LABEL_SCALE, MIN_LABEL_SCALE, MAX_LABEL_SCALE);
+
 /**
  * What a connection is marked as, when it is marked at all.
  *
@@ -37,6 +49,7 @@ export function emptyDoc() {
     title: "",
     brief: "",
     fontSize: DEFAULT_FONT_SIZE,
+    labelScale: DEFAULT_LABEL_SCALE,
     fr: [],
     nfr: [],
     nodes: [],
@@ -66,6 +79,9 @@ export function normalizeDoc(raw) {
     fontSize: Number.isFinite(raw.fontSize)
       ? clamp(raw.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE)
       : DEFAULT_FONT_SIZE,
+    labelScale: Number.isFinite(raw.labelScale)
+      ? clamp(raw.labelScale, MIN_LABEL_SCALE, MAX_LABEL_SCALE)
+      : DEFAULT_LABEL_SCALE,
     fr: asTasks(raw.fr),
     nfr: asTasks(raw.nfr),
     nodes: Array.isArray(raw.nodes) ? raw.nodes : [],

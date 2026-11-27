@@ -2,7 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../icons.jsx";
 import { TYPE_INDEX } from "../catalog.js";
 import { T, PALETTE } from "../theme.js";
-import { FONT_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE, OUTCOME_MARK, textSize } from "../lib/doc.js";
+import {
+  FONT_STEP,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  OUTCOME_MARK,
+  labelScale,
+  textSize,
+} from "../lib/doc.js";
 import {
   clamp,
   containsBox,
@@ -12,7 +19,7 @@ import {
   pointsBounds,
   simplify,
   snapTo,
-  stepAt,
+  stepPin,
   strokePath,
   uid,
   wrapText,
@@ -166,12 +173,37 @@ export default function Canvas({
     setEditing(null);
   }
 
+  /* Everything on the canvas, with where it starts. The whole drawing moves
+     the same way a group box moves what it holds — captured once, so nothing
+     drifts as the pointer travels. */
+  function everything() {
+    const at = (list) => Object.fromEntries(list.map((it) => [it.id, { x: it.x, y: it.y }]));
+    return {
+      nodes: at(doc.nodes),
+      shapes: at(doc.shapes),
+      texts: at(doc.texts),
+      drawings: Object.fromEntries(doc.drawings.map((d) => [d.id, d.points])),
+    };
+  }
+
   /* ── Background gestures ─────────────────────────── */
   function onBackgroundDown(e) {
     if (editing) return; // let the open editor commit via its own blur
 
     if (tool === "select" && e.button === 0 && !e.altKey && isDoubleClick(e)) {
       createTextAt(toWorld(e));
+      return;
+    }
+
+    /* Shift turns a drag of the background into a drag of the drawing. Panning
+       moves what you are looking through; this moves what you are looking at,
+       which is what you want when the design has drifted into a corner or
+       needs room made beside it. */
+    if (e.shiftKey && e.button === 0 && (tool === "select" || tool === "pan")) {
+      const p = toWorld(e);
+      snapshot();
+      drag.current = { kind: "all", ox: p.x, oy: p.y, held: everything() };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
       return;
     }
 
@@ -312,6 +344,31 @@ export default function Canvas({
     }
     const p = toWorld(e);
 
+    if (d.kind === "all") {
+      // Snapped as one, so the whole drawing keeps its relationship to the
+      // grid rather than every item rounding independently.
+      const mx = snapTo(p.x - d.ox, snap);
+      const my = snapTo(p.y - d.oy, snap);
+      const move = (list, held) =>
+        list.map((it) => {
+          const o = held[it.id];
+          return o ? { ...it, x: o.x + mx, y: o.y + my } : it;
+        });
+      update(
+        (doc) => ({
+          nodes: move(doc.nodes, d.held.nodes),
+          shapes: move(doc.shapes, d.held.shapes),
+          texts: move(doc.texts, d.held.texts),
+          drawings: doc.drawings.map((dr) => {
+            const pts = d.held.drawings[dr.id];
+            return pts ? { ...dr, points: pts.map(([px, py]) => [px + mx, py + my]) } : dr;
+          }),
+        }),
+        false
+      );
+      return;
+    }
+
     if (d.kind === "node") {
       const x = snapTo(p.x - d.dx, snap);
       const y = snapTo(p.y - d.dy, snap);
@@ -400,6 +457,8 @@ export default function Canvas({
   // Connections sharing a pair of boxes run side by side rather than on top
   // of each other — that is what makes a reply visible next to its request.
   const lanes = edgeLanes(doc.edges);
+  // Everything the drawing writes for itself scales by this.
+  const ls = labelScale(doc);
   const isSel = (kind, id) => sel && sel.kind === kind && sel.id === id;
   const editingText = doc.texts.find((t) => t.id === editing) || null;
   const editSize = textSize(editingText, doc);
@@ -602,7 +661,7 @@ export default function Canvas({
                 </>
               )}
               {s.label ? (
-                <text x={s.x + 10} y={s.y - 6} fontSize="12" fill={s.color}>
+                <text x={s.x + 10} y={s.y - 6 * ls} fontSize={12 * ls} fill={s.color}>
                   {s.label}
                 </text>
               ) : null}
@@ -654,7 +713,7 @@ export default function Canvas({
                not a fraction along it: a fraction puts it under the label
                plate on a short connection, which is exactly where a numbered
                diagram has the most connections. */
-            const pin = Number.isFinite(e.step) ? pointOnEdge(g, stepAt(g)) : null;
+            const pin = Number.isFinite(e.step) ? stepPin(g, ls) : null;
             return (
               <g
                 key={e.id}
@@ -705,18 +764,18 @@ export default function Canvas({
                 {plate ? (
                   <>
                     <rect
-                      x={g.mid.x - plate.length * 3.2 - 5}
-                      y={g.mid.y - 9}
-                      width={plate.length * 6.4 + 10}
-                      height="18"
-                      rx="4"
+                      x={g.mid.x - (plate.length * 3.2 + 5) * ls}
+                      y={g.mid.y - 9 * ls}
+                      width={(plate.length * 6.4 + 10) * ls}
+                      height={18 * ls}
+                      rx={4 * ls}
                       fill={T.canvas}
                       stroke={e.outcome ? color : T.border}
                     />
                     <text
                       x={g.mid.x}
-                      y={g.mid.y + 4}
-                      fontSize="11"
+                      y={g.mid.y + 4 * ls}
+                      fontSize={11 * ls}
                       fill={e.outcome ? color : T.textMuted}
                       textAnchor="middle"
                     >
@@ -732,9 +791,16 @@ export default function Canvas({
                     point of numbering it. */}
                 {pin ? (
                   <g pointerEvents="none">
-                    <circle cx={pin.x} cy={pin.y} r="9" fill={T.canvas} />
-                    <circle cx={pin.x} cy={pin.y} r="9" fill="none" stroke={color} strokeWidth="1.4" />
-                    <text x={pin.x} y={pin.y + 4} fontSize="10" fill={color} textAnchor="middle" fontWeight="700">
+                    <circle cx={pin.x} cy={pin.y} r={9 * ls} fill={T.canvas} />
+                    <circle cx={pin.x} cy={pin.y} r={9 * ls} fill="none" stroke={color} strokeWidth="1.4" />
+                    <text
+                      x={pin.x}
+                      y={pin.y + 4 * ls}
+                      fontSize={10 * ls}
+                      fill={color}
+                      textAnchor="middle"
+                      fontWeight="700"
+                    >
                       {e.step}
                     </text>
                   </g>
@@ -747,7 +813,9 @@ export default function Canvas({
             const meta = TYPE_INDEX[n.type] || {};
             const color = n.color || meta.color || T.accent;
             const label = n.label ?? meta.name ?? n.type;
-            const lines = wrapText(label, n.w - 14, 11, 2);
+            // Wrapped against the box at the size it will actually be drawn,
+            // so a bigger label breaks earlier rather than running out of it.
+            const lines = wrapText(label, n.w - 14, 11 * ls, 2);
             const on = isSel("node", n.id);
             const armed = pending === n.id;
             const fill = fillOf(n.id);
@@ -845,8 +913,8 @@ export default function Canvas({
                   <text
                     key={i}
                     x={n.x + n.w / 2}
-                    y={n.y + 62 + i * 13}
-                    fontSize="11"
+                    y={n.y + 62 + i * 13 * ls}
+                    fontSize={11 * ls}
                     fill={T.text}
                     textAnchor="middle"
                   >
