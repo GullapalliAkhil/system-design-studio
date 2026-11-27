@@ -32,22 +32,28 @@ export function buildFlow(doc, path = "all") {
   );
   if (!edges.length) return [];
 
-  /* A failure is a short story: the request reaches the component that turns
-     it away, and comes straight back. So the failure run is two hops — the
-     one that arrives at that component, and the failure leg itself — and not
-     the whole design up to that point. Replaying every earlier hop buries the
-     one thing the run is there to show.
+  /* A request that fails is over, so the failure run ends at the leg that
+     fails. How far it gets first is said on the failure leg itself: `reach`
+     names the component the request gets as far as, and the run plays the
+     route until it has arrived there, then turns back.
 
-     If the component that rejects is where the request starts, there is no
-     approach to show and the failure leg stands alone. */
+     Nothing structural could work this out. "Rate Limiter → Orders" after a
+     429 from the Rate Limiter has to be dropped, while "Gateway → Rate
+     Limiter" before a 429 from the Gateway has to be kept — the same shape,
+     opposite answers. Only the author knows which, so the author says.
+     `reach` defaults to where the failure leg starts, which is the common
+     case: the component that turns the request away is the one it got to. */
   const byEdge = new Map(edges.map((e) => [e.id, e]));
   const cut = (hops) => {
     if (path !== "fail") return hops;
     const i = hops.findIndex((h) => byEdge.get(h.edgeId)?.outcome === "fail");
     if (i === -1) return hops;
     const broke = hops[i];
-    const approach = hops.slice(0, i).reverse().find((h) => h.to === broke.from);
-    return approach ? [approach, broke] : [broke];
+    const target = byEdge.get(broke.edgeId).reach || broke.from;
+    const before = hops.slice(0, i);
+    // Everything that happened on the way, up to arriving at that component.
+    const arrived = before.findIndex((h) => h.to === target);
+    return [...(arrived === -1 ? [] : before.slice(0, arrived + 1)), broke];
   };
 
   /* An order you have numbered yourself wins over anything derived. Walking

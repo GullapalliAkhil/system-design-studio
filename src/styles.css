@@ -554,8 +554,20 @@ textarea {
   font-size: 11px;
 }
 
+.field select {
+  width: 100%;
+  padding: 7px 9px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+  color-scheme: dark;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
 .field input[type="text"]:focus,
 .field input[type="number"]:focus,
+.field select:focus,
 .field textarea:focus {
   border-color: color-mix(in srgb, var(--accent) 70%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);

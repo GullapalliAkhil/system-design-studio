@@ -19,6 +19,10 @@ function Swatches({ value, onPick }) {
   );
 }
 
+/** What to call a box in a list: its own label, else its component's name. */
+const nameOfBox = (b) =>
+  b ? b.label || TYPE_INDEX[b.type]?.name || b.type || (b.kind === "ellipse" ? "ellipse" : "box") : "—";
+
 /* Properties for whatever is selected, or the design brief when nothing is. */
 function Body({ doc, update, sel, onDelete }) {
   if (!sel) {
@@ -79,6 +83,8 @@ function Body({ doc, update, sel, onDelete }) {
   // One past the highest number already handed out, so "Next" always lands
   // at the end of the flow rather than colliding with a step already there.
   const nextStep = Math.max(0, ...doc.edges.map((e) => (Number.isFinite(e.step) ? e.step : 0))) + 1;
+  // Anything a request can arrive at — a component or a group box.
+  const boxes = [...doc.nodes, ...doc.shapes];
 
   /* Marking a connection also gives it the conventional colour — but only
      while it is still the grey it was drawn in. A connection that has been
@@ -199,9 +205,35 @@ function Body({ doc, update, sel, onDelete }) {
             </div>
             <p className="meta" style={{ marginTop: 7 }}>
               Shown on the line, in the walkthrough and in the PDF. The <b>Success</b> run leaves
-              failure legs out; the <b>Failure</b> run is just two hops — reaching the component
-              that turns the request away, and coming back.
+              failure legs out; the <b>Failure</b> run ends here.
             </p>
+
+            {/* How far the request got before this leg turned it back. Said
+                here rather than worked out from the drawing, because the
+                drawing cannot tell "the gateway asked the rate limiter" from
+                "the rate limiter forwarded to the service". */}
+            {item.outcome === "fail" ? (
+              <div className="field reach" style={{ marginTop: 11, marginBottom: 0 }}>
+                <label>Request reaches</label>
+                <select
+                  value={item.reach ?? ""}
+                  onChange={(e) => patch({ reach: e.target.value || null })}
+                >
+                  <option value="">{nameOfBox(boxes.find((b) => b.id === item.from))} (where this starts)</option>
+                  {boxes
+                    .filter((b) => b.id !== item.from)
+                    .map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {nameOfBox(b)}
+                      </option>
+                    ))}
+                </select>
+                <p className="meta">
+                  The failure run plays the route until the request has got this far, then comes
+                  back along this connection. Nothing past it happens.
+                </p>
+              </div>
+            ) : null}
           </div>
         ) : null}
 

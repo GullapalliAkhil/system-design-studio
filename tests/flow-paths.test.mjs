@@ -97,19 +97,16 @@ eq(
 await page.locator(".flowbar .segmented button", { hasText: "Failure" }).click();
 await page.waitForTimeout(400);
 const failure = await walk();
+/* Nothing is said on the 429 about how far the request got, so it is taken to
+   have reached the component the 429 leaves from — the gateway. */
 eq(
   failure.join(" | "),
   "Users → API Gateway POST /v1/orders | API Gateway → Users ✗ 429",
-  "the failure run is the hop that reaches the component turning the request away, and the way back"
+  "the failure run reaches the component that turns the request away, then comes back"
 );
 check(
   !failure.some((h) => h.includes("Orders")),
-  "it never reaches what the rejected request was never forwarded to",
-  failure.join(" | ")
-);
-check(
-  !failure.some((h) => h.includes("INCR")),
-  "and does not replay the rest of the design around it",
+  "and never reaches what a rejected request is never forwarded to",
   failure.join(" | ")
 );
 check(
@@ -118,6 +115,64 @@ check(
   success.join(" | ")
 );
 await shot(page, "flow-paths-failure");
+
+/* ── How far it gets is said on the failure leg ────── */
+/* Not inferred: "Rate Limiter → Orders" after a 429 from the Rate Limiter has
+   to be dropped, while "Gateway → Rate Limiter" before a 429 from the Gateway
+   has to be kept — the same shape, opposite answers. */
+async function failureReaching(reach) {
+  await page.locator('.flowbar .btn[title="Exit flow"]').click();
+  await page.evaluate(
+    ([k, r]) => {
+      const d = JSON.parse(localStorage.getItem(k));
+      const bad = d.edges.find((e) => e.id === "fail");
+      if (r) bad.reach = r;
+      else delete bad.reach;
+      localStorage.setItem(k, JSON.stringify(d));
+    },
+    [DOC_KEY, reach]
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.keyboard.press("f");
+  await page.waitForSelector(".flowbar");
+  await page.locator(".flowbar .segmented button", { hasText: "Failure" }).click();
+  await page.waitForTimeout(400);
+  return (await walk()).join(" | ");
+}
+
+eq(
+  await failureReaching("n3"),
+  "Users → API Gateway POST /v1/orders | API Gateway → Redis INCR | API Gateway → Users ✗ 429",
+  "saying the request reaches Redis plays the route that far, then turns back"
+);
+eq(
+  await failureReaching("n1"),
+  "API Gateway → Users ✗ 429",
+  "saying it never leaves the client leaves only the failure leg"
+);
+eq(
+  await failureReaching(null),
+  "Users → API Gateway POST /v1/orders | API Gateway → Users ✗ 429",
+  "and with nothing said, it reaches the component the failure leg starts from"
+);
+
+/* The number on the failure leg must no longer drag the whole design in. */
+await page.locator('.flowbar .btn[title="Exit flow"]').click();
+await page.evaluate((k) => {
+  const d = JSON.parse(localStorage.getItem(k));
+  d.edges.find((e) => e.id === "fail").step = 99;
+  localStorage.setItem(k, JSON.stringify(d));
+}, DOC_KEY);
+await page.reload({ waitUntil: "networkidle" });
+await page.keyboard.press("f");
+await page.waitForSelector(".flowbar");
+await page.locator(".flowbar .segmented button", { hasText: "Failure" }).click();
+await page.waitForTimeout(400);
+eq(
+  (await walk()).join(" | "),
+  "Users → API Gateway POST /v1/orders | API Gateway → Users ✗ 429",
+  "numbering the failure leg last does not make the request travel the whole design first"
+);
 
 /* ── Unnumbered connections still get a turn ───────── */
 /* Numbering half a diagram must not quietly lose the other half. */

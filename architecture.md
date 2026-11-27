@@ -105,7 +105,7 @@ One object holds everything the user has made. Every list is an array of items w
   nfr:     [],     // { id, text, done }  non-functional requirements
   nodes:   [],     // { id, type, x, y, w, h, label, color }
   edges:   [],     // { id, from, to, label, color, dashed, directed,
-                   //   outcome?: "ok"|"fail", path?, schema? }
+                   //   outcome?: "ok"|"fail", path?, schema?, step?, reach? }
   texts:   [],     // { id, x, y, text, color, size? }  size absent = follows fontSize
   shapes:  [],     // { id, kind: "rect"|"ellipse", x, y, w, h, color, dashed, label }
   drawings:[],     // { id, points: [[x,y], …], color, width }
@@ -356,7 +356,8 @@ somewhere the label cannot be:
 | Field | Where it shows |
 | --- | --- |
 | `outcome` — `"ok"` / `"fail"` | A ✓ or ✗ on the line's plate, in the flow bar while the hop is crossed, and in the printed walkthrough. It also splits the walkthrough into a success run and a failure run (§12). Marking a connection *also* colours it green or red, but only while it is still the grey it was drawn in — a deliberate colour is never overwritten. |
-| `step` — a number | The order the walkthrough plays in, drawn as a disc on the line at `t = 0.22` so it reads near where that hop begins. |
+| `step` — a number | The order the walkthrough plays in, drawn as a disc a fixed 30px in from where that hop begins (`stepAt()`), and painted after the label so a long one cannot hide it. |
+| `reach` — a box id | On a failure leg only: how far the request got before being turned back (§12). |
 | `path` — e.g. `POST /v1/orders` | Takes the plate in place of the label; called out at that hop during a run. |
 | `schema` — a payload | Never drawn on the canvas, where it would swamp the diagram. It appears above the flow bar while the request is on that hop, and under that step in the PDF. |
 
@@ -488,11 +489,23 @@ A request either succeeds or it does not, so the two never play together.
 `path` selects which story is told:
 
 - **`"ok"`** — every connection except the ones marked `fail`.
-- **`"fail"`** — every connection except the ones marked `ok`, **cut at the
-  first failure leg**. A request the gateway refuses is not then forwarded to
-  the service behind it, so the run goes out to the component that rejects it,
-  comes back along the failure leg, and stops. Where the break falls is the
-  number you give it.
+- **`"fail"`** — the route up to the component the request actually got to,
+  then the failure leg back. A request that fails is over, so nothing follows
+  it.
+
+  **How far it got is said on the failure leg itself**, in its `reach` field:
+  the id of the component the request reached, defaulting to where the
+  failure leg starts, which is the usual case. The run plays the ordered hops
+  until one arrives at that component, then turns back.
+
+  Nothing structural can work this out, which is why it is asked rather than
+  inferred. "Rate Limiter → Orders" after a 429 from the Rate Limiter must be
+  dropped; "Gateway → Rate Limiter" before a 429 from the Gateway must be
+  kept. Those are the same shape and opposite answers — only the author knows
+  which. Two earlier versions tried: cutting at the failure leg's number made
+  a leg numbered last drag the whole design into the run, and cutting to the
+  failure leg plus the one hop that reached it read well on a two-tier
+  diagram and took the decision away everywhere else.
 - Connections with no mark belong to both: they are the part of the design that
   happens either way.
 
