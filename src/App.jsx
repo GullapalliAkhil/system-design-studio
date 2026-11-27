@@ -11,6 +11,10 @@ import { emptyDoc, loadDoc, saveDoc, useDoc } from "./lib/doc.js";
 import { NODE_H, NODE_W, clamp, contentBounds, freeSpot, snapTo, uid } from "./lib/geometry.js";
 import { buildFlow, useFlow } from "./lib/flow.js";
 
+/* The tab's own name, taken before anything has had a chance to change it.
+   Printing borrows the title bar for the design's name and hands it back. */
+const APP_TITLE = typeof document === "undefined" ? "System Design Studio" : document.title;
+
 const TOOLS = [
   { id: "select", key: "v", glyph: "↖", title: "Select / move (V)" },
   { id: "pan", key: "h", glyph: "✋", title: "Pan (H) — or hold Alt" },
@@ -32,16 +36,21 @@ export default function App() {
   const [curved, setCurved] = useState(true);
   const [directed, setDirected] = useState(true); // default for newly drawn edges
   const [flowOn, setFlowOn] = useState(false);
+  const [flowPath, setFlowPath] = useState("ok"); // which run: "ok" or "fail"
   const [printing, setPrinting] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(true);
 
   // The walkthrough is derived from the diagram, so it re-plans whenever the
   // graph changes rather than being a second thing to keep in sync.
-  const hops = useMemo(() => buildFlow(doc), [doc]);
+  const hops = useMemo(() => buildFlow(doc, flowPath), [doc, flowPath]);
+  // Only worth offering the two runs once the design says which legs are which.
+  const marked = useMemo(() => doc.edges.some((e) => e.outcome), [doc.edges]);
   const flow = useFlow(hops, flowOn);
   const boxById = useMemo(
     () => Object.fromEntries([...doc.nodes, ...doc.shapes].map((b) => [b.id, b])),
     [doc.nodes, doc.shapes]
   );
+  const edgeById = useMemo(() => Object.fromEntries(doc.edges.map((e) => [e.id, e])), [doc.edges]);
 
   const svgRef = useRef(null);
 
@@ -114,15 +123,24 @@ export default function App() {
      through, the button and the browser's own ⌘P, and flushSync is what makes
      React commit it before the page is laid out for paper. */
   useEffect(() => {
-    const before = () => flushSync(() => setPrinting(true));
-    const after = () => setPrinting(false);
+    const before = () => {
+      /* The browser names the saved file after the page title and prints that
+         title in the running header, so the design lends it its own name for
+         the duration — "Rate Limiter.pdf", not "System Design Studio.pdf". */
+      document.title = doc.title.trim() || "Untitled design";
+      flushSync(() => setPrinting(true));
+    };
+    const after = () => {
+      document.title = APP_TITLE;
+      setPrinting(false);
+    };
     window.addEventListener("beforeprint", before);
     window.addEventListener("afterprint", after);
     return () => {
       window.removeEventListener("beforeprint", before);
       window.removeEventListener("afterprint", after);
     };
-  }, []);
+  }, [doc.title]);
 
   /* The sheet is drawn from the document alone, so a selection or a flow run
      in progress has no effect on it — nothing to tidy up first. */
@@ -153,6 +171,13 @@ export default function App() {
       }
       if (e.key.toLowerCase() === "f" && !mod) {
         toggleFlow();
+        return;
+      }
+      /* Keyed off the physical key: Alt+1 on a Mac types "¡", so `e.key` is
+         no use for a modifier shortcut over a digit. */
+      if (e.altKey && e.code === "Digit1") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
         return;
       }
       if (flowOn) {
@@ -189,7 +214,7 @@ export default function App() {
   }, [sel, doc, undo, redo, flowOn, flow]);
 
   return (
-    <div className="app">
+    <div className={`app${paletteOpen ? "" : " no-palette"}`}>
       <header className="topbar">
         <div className="brand">
           System Design Studio <small>· {doc.title || "untitled"}</small>
@@ -246,7 +271,7 @@ export default function App() {
         </button>
       </header>
 
-      <Palette onAdd={addNode} />
+      <Palette onAdd={addNode} open={paletteOpen} onToggle={() => setPaletteOpen((v) => !v)} />
 
       <div className={`stage tool-${tool}`}>
         <Canvas
@@ -283,7 +308,16 @@ export default function App() {
           </button>
         </div>
 
-        {flowOn ? <FlowBar flow={flow} boxById={boxById} onExit={() => setFlowOn(false)} /> : null}
+        {flowOn ? (
+          <FlowBar
+            flow={flow}
+            boxById={boxById}
+            edgeById={edgeById}
+            path={marked ? flowPath : null}
+            setPath={setFlowPath}
+            onExit={() => setFlowOn(false)}
+          />
+        ) : null}
 
         {!flowOn && tool === "edge" ? (
           <div className="hint-bar">

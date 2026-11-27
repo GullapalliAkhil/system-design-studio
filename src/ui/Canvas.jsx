@@ -2,15 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../icons.jsx";
 import { TYPE_INDEX } from "../catalog.js";
 import { T, PALETTE } from "../theme.js";
-import { FONT_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE, textSize } from "../lib/doc.js";
+import { FONT_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE, OUTCOME_MARK, textSize } from "../lib/doc.js";
 import {
   clamp,
   containsBox,
   edgeGeometry,
+  edgeLanes,
   pointOnEdge,
   pointsBounds,
   simplify,
   snapTo,
+  stepAt,
   strokePath,
   uid,
   wrapText,
@@ -395,6 +397,9 @@ export default function Canvas({
 
   // Edge endpoints may be either a component or a shape.
   const boxById = Object.fromEntries([...doc.nodes, ...doc.shapes].map((o) => [o.id, o]));
+  // Connections sharing a pair of boxes run side by side rather than on top
+  // of each other — that is what makes a reply visible next to its request.
+  const lanes = edgeLanes(doc.edges);
   const isSel = (kind, id) => sel && sel.kind === kind && sel.id === id;
   const editingText = doc.texts.find((t) => t.id === editing) || null;
   const editSize = textSize(editingText, doc);
@@ -433,9 +438,32 @@ export default function Canvas({
   const live = flow && flow.total ? flow : null;
   const hop = live ? live.hops[live.index] : null;
 
+  /* A group box stands for whatever is drawn inside it, so the box and its
+     contents light up together: a request that reaches the box has reached
+     the services the box was drawn around, and a request that reaches one of
+     them has reached the box. Without this, connecting to the box leaves the
+     three microservices inside it dark for the whole run.
+
+     Propagation is one hop and never recursive — a box lights from what it
+     holds, not from what its neighbours hold. */
+  const inside = new Map(); // id -> the boxes it sits in
+  const holding = new Map(); // box id -> what it holds
+  if (live) {
+    for (const s of doc.shapes) {
+      const holds = containsBox(s);
+      const kids = [...doc.nodes, ...doc.shapes]
+        .filter((o) => o.id !== s.id && holds(o.x, o.y, o.w, o.h))
+        .map((o) => o.id);
+      if (!kids.length) continue;
+      holding.set(s.id, kids);
+      for (const k of kids) inside.set(k, [...(inside.get(k) || []), s.id]);
+    }
+  }
+  const kin = (id) => [...(inside.get(id) || []), ...(holding.get(id) || [])];
+
   /* How full a component is: it charges as the request lands on it and stays
      full, so a database visibly holds what was written to it. */
-  function fillOf(id) {
+  function fillDirect(id) {
     if (!live) return 0;
     if (live.hops[0].from === id) return 1; // the request starts here
     const settled = live.done ? live.total : live.index;
@@ -443,6 +471,9 @@ export default function Canvas({
     if (!live.done && hop.to === id) return live.progress;
     return 0;
   }
+
+  // Contents charge with the box they are in, and the box with its contents.
+  const fillOf = (id) => Math.max(fillDirect(id), ...kin(id).map(fillDirect), 0);
 
   /* During a run the diagram recedes to just the request: the route it has
      travelled stays lit, the rest dims back. This is opacity only — faded
@@ -460,8 +491,9 @@ export default function Canvas({
   }
 
   /* A box is on the request's path once it has been reached, or while the
-     current hop is crossing to or from it. */
-  const onPath = (id) => live && (hop.from === id || hop.to === id || fillOf(id) > 0);
+     current hop is crossing to or from it — and so is whatever it holds. */
+  const onPathDirect = (id) => !!live && (hop.from === id || hop.to === id || fillDirect(id) > 0);
+  const onPath = (id) => onPathDirect(id) || kin(id).some(onPathDirect);
 
   // Stores and caches hold content, so they fill like a vessel.
   const holdsContent = (type) => {
@@ -471,10 +503,20 @@ export default function Canvas({
 
   const token = hop
     ? (() => {
-        const a = boxById[hop.from];
-        const b = boxById[hop.to];
+        /* Built from the edge as it was drawn, not from the direction of
+           travel: an undirected edge can be crossed backwards, and its lane
+           sits to one side, so travelling it the other way round would run
+           the request along a mirror image of the line it is supposed to be
+           following. Cross it backwards by reading the same curve in
+           reverse instead. */
+        const e = doc.edges.find((x) => x.id === hop.edgeId);
+        const a = e && boxById[e.from];
+        const b = e && boxById[e.to];
         if (!a || !b) return null;
-        return pointOnEdge(edgeGeometry(a, b, curved), live.done ? 1 : live.progress);
+        const t = live.done ? 1 : live.progress;
+        const at = pointOnEdge(edgeGeometry(a, b, curved, lanes.get(e.id) || 0), hop.from === e.from ? t : 1 - t);
+        // The request wears the colour of the leg it is travelling.
+        return { ...at, color: e.color || T.accent };
       })()
     : null;
 
@@ -588,17 +630,31 @@ export default function Canvas({
             const a = boxById[e.from];
             const b = boxById[e.to];
             if (!a || !b) return null; // endpoint deleted
-            const g = edgeGeometry(a, b, curved);
+            const g = edgeGeometry(a, b, curved, lanes.get(e.id) || 0);
             const on = isSel("edge", e.id);
             const isHop = live && e.id === hop.edgeId;
             const behind = live && crossed.has(e.id);
-            /* Three states, brightest last: not yet reached, already crossed,
-               being crossed right now. The route the request has taken keeps
-               the accent so it reads as a trail rather than fading away. */
-            const color = on || isHop || behind ? T.accent : e.color;
+            /* A connection keeps its own colour through a run. Repainting the
+               route accent threw away the one thing the colours were for —
+               which leg is the success path and which is the failure — at the
+               moment you are watching a request take one of them. The three
+               states are told apart by weight, glow and what is dimmed around
+               them instead: not yet reached, already crossed, being crossed
+               right now. Selection still wins, since that is not about the
+               run at all. */
+            const color = on ? T.accent : e.color;
             const weight = isHop ? 3 : on ? 2.5 : behind ? 2.2 : 1.8;
             const blur = isHop ? 10 : behind || on ? 7 : 4;
             const halo = isHop ? "dd" : on ? "aa" : behind ? "99" : "66";
+            /* The path is the more specific thing to say about a connection,
+               so it takes the plate when there is one; the schema never goes
+               on the canvas, where it would swamp the drawing. */
+            const plate = [OUTCOME_MARK[e.outcome] || "", e.path || e.label].filter(Boolean).join(" ");
+            /* The step number sits a fixed distance from where the hop starts,
+               not a fraction along it: a fraction puts it under the label
+               plate on a short connection, which is exactly where a numbered
+               diagram has the most connections. */
+            const pin = Number.isFinite(e.step) ? pointOnEdge(g, stepAt(g)) : null;
             return (
               <g
                 key={e.id}
@@ -642,21 +698,46 @@ export default function Canvas({
                     pointerEvents="none"
                   />
                 ) : null}
-                {e.label ? (
+                {/* The outcome rides on the label plate rather than taking a
+                    mark of its own: one thing to read per connection, and a
+                    connection with nothing written on it still gets a plate
+                    once it has been marked. */}
+                {plate ? (
                   <>
                     <rect
-                      x={g.mid.x - e.label.length * 3.2 - 5}
+                      x={g.mid.x - plate.length * 3.2 - 5}
                       y={g.mid.y - 9}
-                      width={e.label.length * 6.4 + 10}
+                      width={plate.length * 6.4 + 10}
                       height="18"
                       rx="4"
                       fill={T.canvas}
-                      stroke={T.border}
+                      stroke={e.outcome ? color : T.border}
                     />
-                    <text x={g.mid.x} y={g.mid.y + 4} fontSize="11" fill={T.textMuted} textAnchor="middle">
-                      {e.label}
+                    <text
+                      x={g.mid.x}
+                      y={g.mid.y + 4}
+                      fontSize="11"
+                      fill={e.outcome ? color : T.textMuted}
+                      textAnchor="middle"
+                    >
+                      {plate}
                     </text>
                   </>
+                ) : null}
+
+                {/* The step number, near where its hop begins — and painted
+                    after the plate, so a long label can never hide it.
+                    Drawn whether or not anything is playing: reading the
+                    order should not require pressing play, which is the
+                    point of numbering it. */}
+                {pin ? (
+                  <g pointerEvents="none">
+                    <circle cx={pin.x} cy={pin.y} r="9" fill={T.canvas} />
+                    <circle cx={pin.x} cy={pin.y} r="9" fill="none" stroke={color} strokeWidth="1.4" />
+                    <text x={pin.x} y={pin.y + 4} fontSize="10" fill={color} textAnchor="middle" fontWeight="700">
+                      {e.step}
+                    </text>
+                  </g>
                 ) : null}
               </g>
             );
@@ -673,6 +754,11 @@ export default function Canvas({
             // The request's current destination gets a ring; everything the
             // request has not reached dims back behind it.
             const arriving = live && hop.to === n.id;
+            /* Selection and an armed endpoint are accent because they are the
+               app talking. A component the request is landing on is the
+               design talking, so it brightens in its own colour. */
+            const picked = on || armed;
+            const keen = picked || arriving;
             return (
               <g
                 key={n.id}
@@ -688,13 +774,13 @@ export default function Canvas({
                   height={n.h}
                   rx="12"
                   fill={T.surface2}
-                  stroke={on || armed || arriving ? T.accent : color}
-                  strokeWidth={on || armed || arriving ? 2 : 1.4}
+                  stroke={picked ? T.accent : color}
+                  strokeWidth={keen ? 2 : 1.4}
                   strokeDasharray={armed ? "5 3" : undefined}
                   style={{
-                    filter: `drop-shadow(0 0 ${on || armed || arriving ? 14 : 7}px ${
-                      on || armed || arriving ? T.accent : color
-                    }${on || armed || arriving ? "cc" : "55"})`,
+                    filter: `drop-shadow(0 0 ${keen ? 14 : 7}px ${picked ? T.accent : color}${
+                      keen ? "cc" : "55"
+                    })`,
                   }}
                 />
                 {/* A ring pings outward off whatever the request is landing on,
@@ -709,7 +795,7 @@ export default function Canvas({
                     height={n.h}
                     rx="12"
                     fill="none"
-                    stroke={T.accent}
+                    stroke={color}
                     strokeWidth="1.5"
                     pointerEvents="none"
                   />
@@ -811,13 +897,13 @@ export default function Canvas({
               travelling over it rather than being part of it. */}
           {token ? (
             <g pointerEvents="none">
-              <circle cx={token.x} cy={token.y} r="11" fill={T.accent} opacity="0.18" />
+              <circle cx={token.x} cy={token.y} r="11" fill={token.color} opacity="0.18" />
               <circle
                 cx={token.x}
                 cy={token.y}
                 r="5"
-                fill={T.accent}
-                style={{ filter: `drop-shadow(0 0 9px ${T.accent})` }}
+                fill={token.color}
+                style={{ filter: `drop-shadow(0 0 9px ${token.color})` }}
               />
             </g>
           ) : null}

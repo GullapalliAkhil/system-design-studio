@@ -81,6 +81,63 @@ textarea {
   background: var(--canvas);
 }
 
+/* Closed, the palette's column goes to nothing and the canvas takes the room
+   — which is the whole reason for closing it. */
+.app.no-palette {
+  grid-template-columns: 0 1fr 296px;
+}
+
+/* The way back in: a tab on the edge of the canvas, over it rather than in
+   the grid, since its column has no width left to sit in. */
+.panel-handle {
+  position: fixed;
+  left: 0;
+  top: 50%;
+  z-index: 6;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 12px 7px 12px 5px;
+  background: color-mix(in srgb, var(--surface2) 86%, transparent);
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+  color: var(--textMuted);
+  backdrop-filter: blur(14px);
+  transition: color 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+
+.panel-handle:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 0 0 18px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.panel-handle em {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-style: normal;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  writing-mode: vertical-rl;
+}
+
+.panel.left .panel-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.panel.left .panel-head .search {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn.icon.flush {
+  flex: none;
+}
+
 .topbar {
   grid-area: bar;
   position: relative;
@@ -466,7 +523,11 @@ textarea {
   color: var(--textFaint);
 }
 
+/* Every text-ish field, by type rather than by one named type: a number box
+   left out of this list falls back to the browser's own white one, where dark
+   text on a dark theme's value is invisible. */
 .field input[type="text"],
+.field input[type="number"],
 .field textarea {
   width: 100%;
   padding: 7px 9px;
@@ -475,15 +536,26 @@ textarea {
   border-radius: 8px;
   outline: none;
   resize: vertical;
+  /* Makes the spinner the browser draws itself match the rest. */
+  color-scheme: dark;
   transition: border-color 0.14s, box-shadow 0.14s;
 }
 
 .field input[type="text"]::placeholder,
+.field input[type="number"]::placeholder,
 .field textarea::placeholder {
   color: var(--textFaint);
 }
 
+/* Paths and payloads are code, and read as code. */
+.field input.mono,
+.field textarea.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
 .field input[type="text"]:focus,
+.field input[type="number"]:focus,
 .field textarea:focus {
   border-color: color-mix(in srgb, var(--accent) 70%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
@@ -523,6 +595,8 @@ textarea {
   border-radius: 7px;
   font-size: 11px;
   font-weight: 600;
+  /* A glyph and its word are one label — never broken over two lines. */
+  white-space: nowrap;
   color: var(--textFaint);
   transition: color 0.14s, background 0.14s, box-shadow 0.14s;
 }
@@ -871,6 +945,42 @@ textarea {
   font-style: normal;
 }
 
+/* The payload carried on the hop being crossed. Capped so a long one scrolls
+   rather than taking the canvas with it. */
+.flow-schema {
+  max-height: 180px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  overflow: auto;
+  background: var(--canvas);
+  border: 1px solid;
+  border-left-width: 3px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--textMuted);
+  white-space: pre-wrap;
+}
+
+.flow-schema b {
+  font-weight: 700;
+}
+
+/* What the leg being crossed is, and how it ended. Takes the connection's own
+   colour, which is the whole reason for marking one. */
+.flow-tag {
+  max-width: 260px;
+  padding: 1px 7px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .flow-hint {
   color: var(--textFaint);
   font-size: 11px;
@@ -1144,8 +1254,12 @@ textarea {
     -webkit-user-select: auto;
   }
 
+  /* Every piece of the app's chrome, the palette's fold-away handle included:
+     it is positioned over the canvas rather than inside a panel, so hiding
+     the panels alone left it printing on the page. */
   .topbar,
   .panel,
+  .panel-handle,
   .stage {
     display: none !important;
   }
@@ -1177,11 +1291,22 @@ textarea {
     color: #4c566b;
   }
 
-  /* A section that falls across a page break is harder to read than one that
-     starts a page late. */
+  /* Deliberately *not* `break-inside: avoid`. A section longer than a page
+     cannot honour it, and the browser's answer is to start it on a fresh page
+     anyway — which leaves the page before it half empty and, if the heading
+     fits where the body does not, a heading stranded on a sheet of its own.
+     Long sections flow; only the things that are small enough to keep whole
+     ask to be kept whole. */
   .sheet-block {
     margin-top: 16px;
-    break-inside: avoid;
+    orphans: 2;
+    widows: 2;
+  }
+
+  /* Whatever else breaks, a heading goes with the first line under it. */
+  .sheet-block h2,
+  .sheet-block h3 {
+    break-after: avoid;
   }
 
   .sheet-block h2 {
@@ -1231,12 +1356,15 @@ textarea {
     list-style: none;
   }
 
+  /* A note can run for pages — these are the long-form ones, the walkthrough
+     written beside the diagram — so it has to be allowed to break. */
   .sheet-notes li {
     margin-bottom: 7px;
     padding-left: 9px;
     border-left: 2px solid #ccd2de;
     white-space: pre-wrap;
-    break-inside: avoid;
+    orphans: 2;
+    widows: 2;
   }
 
   .sheet-checks,
@@ -1296,6 +1424,21 @@ textarea {
 
   .sheet-steps .arrow {
     color: #1b64c4;
+  }
+
+  /* A payload printed under the step it belongs to, indented past the number
+     so the list still reads as a list. */
+  .sheet-schema {
+    margin: 4px 0 8px;
+    padding: 6px 9px;
+    border-left: 2px solid #ccd2de;
+    font-family: var(--font-mono);
+    font-size: 8.5pt;
+    line-height: 1.45;
+    color: #4c566b;
+    text-indent: 0;
+    white-space: pre-wrap;
+    break-inside: avoid;
   }
 
   .sheet-foot {

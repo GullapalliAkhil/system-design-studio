@@ -104,7 +104,8 @@ One object holds everything the user has made. Every list is an array of items w
   fr:      [],     // { id, text, done }  functional requirements
   nfr:     [],     // { id, text, done }  non-functional requirements
   nodes:   [],     // { id, type, x, y, w, h, label, color }
-  edges:   [],     // { id, from, to, label, color, dashed, directed }
+  edges:   [],     // { id, from, to, label, color, dashed, directed,
+                   //   outcome?: "ok"|"fail", path?, schema? }
   texts:   [],     // { id, x, y, text, color, size? }  size absent = follows fontSize
   shapes:  [],     // { id, kind: "rect"|"ellipse", x, y, w, h, color, dashed, label }
   drawings:[],     // { id, points: [[x,y], …], color, width }
@@ -138,6 +139,8 @@ All shared state lives in `App`. Everything else is local and disposable.
 | `doc` | `App` via `useDoc` | Three panels read it; the Canvas and Inspector both write it. |
 | `view` `{x, y, k}` | `App` | Pan/zoom. The HUD buttons change it, the Canvas changes it, and both must agree. |
 | `tool` | `App` | The toolbar sets it, the Canvas and the CSS cursor read it. |
+| `paletteOpen` | `App` | The palette folds away for canvas room (⌥1). The grid column collapses to `0`, so the way back is a handle fixed over the canvas rather than a child of a column with no width. |
+| `flowPath` | `App` | Which run plays, success or failure. `buildFlow` re-plans from it. |
 | `sel` `{kind, id}` | `App` | Set by the Canvas, read by the Inspector. This is the link between the two panels. |
 | `snap` / `curved` / `directed` | `App` | Toolbar toggles that change how the Canvas behaves. |
 | `svgRef` | `App` | Created here because `zoomToFit` and `addNode` need the canvas box too. |
@@ -319,6 +322,56 @@ const boxById = Object.fromEntries([...doc.nodes, ...doc.shapes].map((o) => [o.i
 Edges whose endpoint no longer exists render as `null` rather than throwing, and
 `deleteSelection()` prunes them when a node or shape is removed.
 
+### Parallel connections
+
+Two boxes often need more than one connection between them — a request one way,
+the reply, and what happens when it fails. Drawn down the middle they would sit
+exactly on top of each other, so `edgeLanes()` spreads them onto tracks either
+side of the centre line and `edgeGeometry(a, b, curved, lane)` offsets the path
+square to its own run. A connection that shares with nothing gets lane 0 and is
+not moved at all.
+
+The sign matters. The offset is perpendicular to the **direction of travel**, so
+two connections drawn in opposite directions measure "sideways" in opposite
+directions, and a request and its reply would land back on the same track
+despite holding different lanes. `edgeLanes()` therefore signs each lane by
+whether the edge runs with or against its pair's own ordering, and the two flips
+cancel.
+
+The walkthrough's token has to be built from the edge **as it was drawn**, not
+from the direction of travel, for the same reason: `edgeGeometry(b, a)` is the
+mirror image of `edgeGeometry(a, b)` once a lane is involved. An undirected edge
+crossed backwards is drawn once and read at `1 - t`.
+
+**Flip** in the Inspector swaps `from` and `to` rather than setting a flag that
+only moves the arrowhead. The walkthrough derives direction from the graph, so a
+flag would leave the picture and the replay disagreeing about which way the
+request goes.
+
+### What a connection carries
+
+Three optional fields beyond the label, each earning its place by being read
+somewhere the label cannot be:
+
+| Field | Where it shows |
+| --- | --- |
+| `outcome` — `"ok"` / `"fail"` | A ✓ or ✗ on the line's plate, in the flow bar while the hop is crossed, and in the printed walkthrough. It also splits the walkthrough into a success run and a failure run (§12). Marking a connection *also* colours it green or red, but only while it is still the grey it was drawn in — a deliberate colour is never overwritten. |
+| `step` — a number | The order the walkthrough plays in, drawn as a disc on the line at `t = 0.22` so it reads near where that hop begins. |
+| `path` — e.g. `POST /v1/orders` | Takes the plate in place of the label; called out at that hop during a run. |
+| `schema` — a payload | Never drawn on the canvas, where it would swamp the diagram. It appears above the flow bar while the request is on that hop, and under that step in the PDF. |
+
+The line was drawn at `outcome`: an enum the app can act on, while method,
+status, headers and the rest stay free text in `path` and `schema`. Structure
+that nothing reads is just another box to fill in.
+
+Colour during a run is the other half of this. Edges used to be repainted
+accent once crossed, which threw away exactly the coding — green success, red
+failure — that a run is for. A connection now keeps its own colour throughout;
+the current hop is told apart by weight, glow, the travelling pulses and the
+dimming around it, and the request token takes the colour of the leg it is on.
+Selection still wins over all of it, because that is the app talking rather
+than the design.
+
 ---
 
 ## 9. Persistence
@@ -399,6 +452,17 @@ to hold its hue on white.
 costs the canvas a second copy of every node. Both the button and the browser's
 own ⌘P go through `beforeprint`; `flushSync` is what makes React commit the
 sheet before the page is laid out for paper. `afterprint` takes it back down.
+`beforeprint` also lends the tab the design's name, because the browser takes
+the saved file's name and the running header from `document.title` — otherwise
+every export is called "System Design Studio.pdf".
+
+**Page breaks.** Sections are *not* `break-inside: avoid`. A section longer
+than a page cannot honour it, and the browser's answer is to start it on a
+fresh page anyway: the page before it is left half empty, and if the heading
+fits where the body does not, the heading gets a sheet to itself. Long
+sections flow; `break-after: avoid` on the headings keeps each one with the
+first line under it, and only what is small enough to keep whole — the figure,
+a category group — asks to be kept whole.
 
 ---
 
@@ -408,7 +472,37 @@ Pressing **Flow** replays a request travelling through the design. It is derived
 entirely from the diagram — there is nothing extra to author and nothing stored in the
 document.
 
-`buildFlow(doc)` turns the graph into an ordered list of hops:
+### The order you tell it in
+
+`buildFlow(doc, path)` prefers an order you have **numbered** over anything it
+could derive. Walking the graph is a good guess, but only the author knows the
+cache is checked before the database is read — and a design is explained in the
+order someone chooses to tell it. A connection's `step` puts it in that order,
+and the number is drawn on the line, so a numbered diagram can be read without
+pressing play at all. Unnumbered connections follow in drawing order rather
+than being dropped, so numbering half a diagram never loses the other half.
+
+### Success and failure are two runs
+
+A request either succeeds or it does not, so the two never play together.
+`path` selects which story is told:
+
+- **`"ok"`** — every connection except the ones marked `fail`.
+- **`"fail"`** — every connection except the ones marked `ok`, **cut at the
+  first failure leg**. A request the gateway refuses is not then forwarded to
+  the service behind it, so the run goes out to the component that rejects it,
+  comes back along the failure leg, and stops. Where the break falls is the
+  number you give it.
+- Connections with no mark belong to both: they are the part of the design that
+  happens either way.
+
+The two-run control only appears once something in the diagram is marked —
+until then there is one story and nothing to choose between.
+
+### Deriving it when nothing is numbered
+
+With no `step` anywhere, `buildFlow` turns the graph into an ordered list of
+hops:
 
 - **Entry point** is a box nothing else points at — the client edge of the system.
   Falls back to the first drawn edge when everything sits in a cycle.
@@ -458,6 +552,19 @@ While a run is active the canvas re-reads three things per frame:
 deepens, and stores and caches additionally fill from the bottom like a vessel, clipped
 to the node's rounded rectangle. Which components do that is data-driven — anything whose
 `TYPE_INDEX` category is `Data Stores` or `Caching`.
+
+### A box lights with what it holds
+
+A group box stands for its contents, so connecting a request to the box means
+it reached the services drawn inside it. `fillOf` and `onPath` therefore look
+one hop past the box in both directions: contents light with the box, and a box
+lights with its contents. Without that, drawing the edge to the container — the
+natural way to say "the gateway calls the microservices" — leaves every service
+inside it dark for the whole run.
+
+Propagation is deliberately **one hop and never recursive**: a box lights from
+what it holds, not from what its neighbour holds, so a box drawn inside another
+box cannot drag a third into the path.
 
 ---
 

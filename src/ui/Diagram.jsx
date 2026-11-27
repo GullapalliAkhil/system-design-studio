@@ -1,8 +1,16 @@
 import { Icon } from "../icons.jsx";
 import { TYPE_INDEX } from "../catalog.js";
 import { PAPER, T, mix, onPaper } from "../theme.js";
-import { textSize } from "../lib/doc.js";
-import { contentBounds, edgeGeometry, strokePath, wrapText } from "../lib/geometry.js";
+import { OUTCOME_MARK, textSize } from "../lib/doc.js";
+import {
+  contentBounds,
+  edgeGeometry,
+  edgeLanes,
+  pointOnEdge,
+  stepAt,
+  strokePath,
+  wrapText,
+} from "../lib/geometry.js";
 
 /**
  * The diagram as a flat picture: no selection, no pointer handlers, no flow
@@ -26,6 +34,7 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
   const shown = texts === doc.texts ? doc : { ...doc, texts };
   const b = contentBounds(shown, padding);
   const boxById = Object.fromEntries([...doc.nodes, ...doc.shapes].map((o) => [o.id, o]));
+  const lanes = edgeLanes(doc.edges);
 
   // One arrowhead per colour actually used — markers cannot inherit `stroke`.
   const heads = [...new Set(doc.edges.map((e) => onPaper(e.color || T.textMuted)))];
@@ -112,8 +121,10 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
         const a = boxById[e.from];
         const z = boxById[e.to];
         if (!a || !z) return null; // endpoint deleted
-        const g = edgeGeometry(a, z, curved);
+        const g = edgeGeometry(a, z, curved, lanes.get(e.id) || 0);
         const color = onPaper(e.color || T.textMuted);
+        const plate = [OUTCOME_MARK[e.outcome] || "", e.path || e.label].filter(Boolean).join(" ");
+        const pin = Number.isFinite(e.step) ? pointOnEdge(g, stepAt(g)) : null;
         return (
           <g key={e.id}>
             <path
@@ -125,20 +136,36 @@ export default function Diagram({ doc, curved = true, padding = 48, ids = "sheet
               markerStart={e.directed === false ? `url(#${headId(color)})` : undefined}
               markerEnd={`url(#${headId(color)})`}
             />
-            {e.label ? (
+            {plate ? (
               <>
                 {/* The label has to punch a hole in the line it sits on. */}
                 <rect
-                  x={g.mid.x - e.label.length * 3.2 - 5}
+                  x={g.mid.x - plate.length * 3.2 - 5}
                   y={g.mid.y - 9}
-                  width={e.label.length * 6.4 + 10}
+                  width={plate.length * 6.4 + 10}
                   height="18"
                   rx="4"
                   fill={PAPER.canvas}
-                  stroke={PAPER.border}
+                  stroke={e.outcome ? color : PAPER.border}
                 />
-                <text x={g.mid.x} y={g.mid.y + 4} fontSize="11" fill={PAPER.textMuted} textAnchor="middle">
-                  {e.label}
+                <text
+                  x={g.mid.x}
+                  y={g.mid.y + 4}
+                  fontSize="11"
+                  fill={e.outcome ? color : PAPER.textMuted}
+                  textAnchor="middle"
+                >
+                  {plate}
+                </text>
+              </>
+            ) : null}
+            {/* The order the design is told in, on the page as on the canvas —
+                and after the plate, so a long label cannot hide it. */}
+            {pin ? (
+              <>
+                <circle cx={pin.x} cy={pin.y} r="9" fill={PAPER.canvas} stroke={color} strokeWidth="1.2" />
+                <text x={pin.x} y={pin.y + 4} fontSize="10" fill={color} textAnchor="middle" fontWeight="700">
+                  {e.step}
                 </text>
               </>
             ) : null}

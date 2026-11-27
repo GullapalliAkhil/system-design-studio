@@ -18,7 +18,7 @@ function entriesFor(cat) {
   return [...byType.values()];
 }
 
-export default function Palette({ onAdd }) {
+export default function Palette({ onAdd, open, onToggle }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
 
@@ -34,6 +34,18 @@ export default function Palette({ onAdd }) {
     [needle]
   );
 
+  /* Closed, the panel is gone and only its handle is left on the edge of the
+     canvas — the point of closing it is the space, so nothing is kept behind
+     except the way back. */
+  if (!open) {
+    return (
+      <button className="panel-handle" title="Show the components (⌥1)" onClick={onToggle}>
+        <span aria-hidden="true">›</span>
+        <em>Components</em>
+      </button>
+    );
+  }
+
   return (
     <aside className="panel left">
       <div className="panel-head">
@@ -43,6 +55,9 @@ export default function Palette({ onAdd }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <button className="btn icon flush" title="Hide the components (⌥1)" onClick={onToggle}>
+          ‹
+        </button>
       </div>
 
       {groups.length === 0 ? <div className="empty">No component matches “{query}”.</div> : null}

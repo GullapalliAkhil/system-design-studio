@@ -16,6 +16,22 @@ export const FONT_STEP = 2;
 /** What a note actually renders at: its own size if it has one, else the design's. */
 export const textSize = (t, doc) => t?.size ?? doc?.fontSize ?? DEFAULT_FONT_SIZE;
 
+/**
+ * What a connection is marked as, when it is marked at all.
+ *
+ * The one piece of structure worth adding to an edge beyond its label: a
+ * label can say "429" but only the app can be told that this leg is the
+ * failure path, and once it knows, the canvas, the walkthrough and the
+ * printed sheet can all say so. Anything finer — method, path, status,
+ * headers — is what the label is for.
+ */
+export const OUTCOMES = [
+  { id: "ok", mark: "✓", name: "Success" },
+  { id: "fail", mark: "✗", name: "Failure" },
+];
+
+export const OUTCOME_MARK = Object.fromEntries(OUTCOMES.map((o) => [o.id, o.mark]));
+
 export function emptyDoc() {
   return {
     title: "",

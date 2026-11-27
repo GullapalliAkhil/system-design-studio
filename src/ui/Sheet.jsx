@@ -1,7 +1,7 @@
 import Diagram from "./Diagram.jsx";
 import { TYPE_INDEX } from "../catalog.js";
 import { buildFlow } from "../lib/flow.js";
-import { textSize } from "../lib/doc.js";
+import { OUTCOME_MARK, textSize } from "../lib/doc.js";
 import { shapeCaption } from "../lib/geometry.js";
 
 /**
@@ -135,14 +135,19 @@ export default function Sheet({ doc, curved = true }) {
           <h2>Request Walkthrough</h2>
           <p className="sheet-note">The path a request takes through the design, in order.</p>
           <ol className="sheet-steps">
-            {hops.map((h) => (
-              <li key={h.edgeId}>
-                {nameOf(h.from)} <span className="arrow">→</span> {nameOf(h.to)}
-                {doc.edges.find((e) => e.id === h.edgeId)?.label ? (
-                  <span className="sheet-hint"> ({doc.edges.find((e) => e.id === h.edgeId).label})</span>
-                ) : null}
-              </li>
-            ))}
+            {hops.map((h) => {
+              const e = doc.edges.find((x) => x.id === h.edgeId);
+              const said = [OUTCOME_MARK[e?.outcome] || "", e?.path || e?.label].filter(Boolean).join(" ");
+              return (
+                <li key={h.edgeId}>
+                  {nameOf(h.from)} <span className="arrow">→</span> {nameOf(h.to)}
+                  {said ? <span className="sheet-hint"> ({said})</span> : null}
+                  {/* The payload has room on paper that it never has on the
+                      canvas, so this is where it finally gets printed. */}
+                  {e?.schema?.trim() ? <pre className="sheet-schema">{e.schema}</pre> : null}
+                </li>
+              );
+            })}
           </ol>
         </section>
       ) : null}

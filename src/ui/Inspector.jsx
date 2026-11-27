@@ -1,7 +1,7 @@
 import { TYPE_INDEX } from "../catalog.js";
-import { PALETTE } from "../theme.js";
+import { PALETTE, T } from "../theme.js";
 import Requirements from "./Requirements.jsx";
-import { DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, textSize } from "../lib/doc.js";
+import { DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, OUTCOMES, textSize } from "../lib/doc.js";
 
 function Swatches({ value, onPick }) {
   return (
@@ -75,6 +75,21 @@ function Body({ doc, update, sel, onDelete }) {
     update((d) => ({ [listKey]: d[listKey].map((x) => (x.id === id ? { ...x, ...fields } : x)) }), commit);
 
   const meta = kind === "node" ? TYPE_INDEX[item.type] : null;
+
+  // One past the highest number already handed out, so "Next" always lands
+  // at the end of the flow rather than colliding with a step already there.
+  const nextStep = Math.max(0, ...doc.edges.map((e) => (Number.isFinite(e.step) ? e.step : 0))) + 1;
+
+  /* Marking a connection also gives it the conventional colour — but only
+     while it is still the grey it was drawn in. A connection that has been
+     given a colour on purpose keeps it. */
+  const mark = (outcome) => {
+    const fields = { outcome };
+    if (item.color === T.textMuted || item.color === undefined) {
+      fields.color = outcome === "ok" ? T.green : outcome === "fail" ? T.red : T.textMuted;
+    }
+    patch(fields);
+  };
 
   return (
     <>
@@ -152,7 +167,97 @@ function Body({ doc, update, sel, onDelete }) {
                 <span aria-hidden="true">↔</span> Undirected
               </button>
             </div>
+            {/* Which end the head sits on, without redrawing the connection.
+                Swapping the endpoints rather than hiding a flag keeps the
+                walkthrough honest: the request travels the way it points. */}
+            <button
+              className="btn wide"
+              title="Point this connection the other way"
+              onClick={() => patch({ from: item.to, to: item.from })}
+            >
+              ⇄ Flip direction
+            </button>
+            <p className="meta" style={{ marginTop: 7 }}>
+              Draw a second connection back the other way to mark what happens on success and
+              on failure — the two run side by side.
+            </p>
           </div>
+        ) : null}
+
+        {kind === "edge" ? (
+          <div className="field">
+            <label>Outcome</label>
+            <div className="segmented">
+              <button className={item.outcome ? "" : "on"} onClick={() => mark(null)}>
+                Plain
+              </button>
+              {OUTCOMES.map((o) => (
+                <button key={o.id} className={item.outcome === o.id ? "on" : ""} onClick={() => mark(o.id)}>
+                  <span aria-hidden="true">{o.mark}</span> {o.name}
+                </button>
+              ))}
+            </div>
+            <p className="meta" style={{ marginTop: 7 }}>
+              Shown on the line, in the walkthrough and in the PDF. The <b>Success</b> run leaves
+              failure legs out; the <b>Failure</b> run is just two hops — reaching the component
+              that turns the request away, and coming back.
+            </p>
+          </div>
+        ) : null}
+
+        {/* Numbering a connection takes the walkthrough off the graph-walking
+            guess and onto the order you would actually explain the design in.
+            The numbers are on the diagram whether or not anyone plays it. */}
+        {kind === "edge" ? (
+          <div className="field">
+            <label>Flow step{item.step == null ? <span className="tag">auto</span> : null}</label>
+            <div className="row">
+              <input
+                type="number"
+                min="1"
+                placeholder="auto"
+                value={item.step ?? ""}
+                onChange={(e) => patch({ step: e.target.value === "" ? null : Number(e.target.value) }, false)}
+              />
+              <button className="btn" title="Put this connection at the end of the flow" onClick={() => patch({ step: nextStep })}>
+                Next
+              </button>
+            </div>
+            <p className="meta">
+              Numbered connections play in order, and the number is drawn on the line. Unnumbered
+              ones follow at the end; number nothing and the walkthrough works it out from the
+              diagram as before.
+            </p>
+          </div>
+        ) : null}
+
+        {kind === "edge" ? (
+          <>
+            <div className="field">
+              <label>API path</label>
+              <input
+                type="text"
+                className="mono"
+                placeholder="POST /v1/orders"
+                value={item.path ?? ""}
+                onChange={(e) => patch({ path: e.target.value }, false)}
+              />
+              <p className="meta">Drawn on the line in place of the label, and called out at this hop.</p>
+            </div>
+            {/* Too big for the canvas, so it lives in the walkthrough and the
+                PDF — where there is room to read it. */}
+            <div className="field">
+              <label>Schema</label>
+              <textarea
+                rows="6"
+                className="mono"
+                placeholder={'{\n  "id": "uuid",\n  "items": [...]\n}'}
+                value={item.schema ?? ""}
+                onChange={(e) => patch({ schema: e.target.value }, false)}
+              />
+              <p className="meta">Request or response payload. Shown while the request is on this hop.</p>
+            </div>
+          </>
         ) : null}
 
         {kind === "drawing" ? (

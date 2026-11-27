@@ -15,11 +15,61 @@ export const HOP_MS = 950;
  * Returns [{ edgeId, from, to }] where from/to are the direction of travel,
  * which is not always the direction the edge was drawn.
  */
-export function buildFlow(doc) {
+export function buildFlow(doc, path = "all") {
   const boxes = [...doc.nodes, ...doc.shapes];
   const byId = new Map(boxes.map((b) => [b.id, b]));
-  const edges = doc.edges.filter((e) => byId.has(e.from) && byId.has(e.to));
+  /* Which story is being told. A request either succeeds or it does not, so
+     the two never play together: the success run takes the design end to end
+     and leaves out the failure legs, the failure run takes the same route up
+     to the point it breaks and comes back the way the failure leg was drawn.
+     Connections with no mark on them belong to both — they are the part of
+     the design that happens either way. */
+  const edges = doc.edges.filter(
+    (e) =>
+      byId.has(e.from) &&
+      byId.has(e.to) &&
+      (path === "all" || !e.outcome || e.outcome === path)
+  );
   if (!edges.length) return [];
+
+  /* A failure is a short story: the request reaches the component that turns
+     it away, and comes straight back. So the failure run is two hops — the
+     one that arrives at that component, and the failure leg itself — and not
+     the whole design up to that point. Replaying every earlier hop buries the
+     one thing the run is there to show.
+
+     If the component that rejects is where the request starts, there is no
+     approach to show and the failure leg stands alone. */
+  const byEdge = new Map(edges.map((e) => [e.id, e]));
+  const cut = (hops) => {
+    if (path !== "fail") return hops;
+    const i = hops.findIndex((h) => byEdge.get(h.edgeId)?.outcome === "fail");
+    if (i === -1) return hops;
+    const broke = hops[i];
+    const approach = hops.slice(0, i).reverse().find((h) => h.to === broke.from);
+    return approach ? [approach, broke] : [broke];
+  };
+
+  /* An order you have numbered yourself wins over anything derived. Walking
+     the graph is a good guess, but only you know that the cache is checked
+     before the database is read — and a design is explained in the order you
+     choose to tell it, which is the order the numbers on the diagram promise.
+
+     Numbered connections run first, in their number's order. Unnumbered ones
+     follow in drawing order rather than being dropped, so numbering half a
+     diagram never silently loses the other half. An authored hop travels the
+     way its connection was drawn; Flip is how you change that. */
+  const authored = edges.filter((e) => Number.isFinite(e.step));
+  if (authored.length) {
+    const rest = edges.filter((e) => !Number.isFinite(e.step));
+    return cut(
+      [...authored.sort((a, b) => a.step - b.step), ...rest].map((e) => ({
+        edgeId: e.id,
+        from: e.from,
+        to: e.to,
+      }))
+    );
+  }
 
   const out = new Map();
   const link = (a, b, edge) => {
@@ -57,7 +107,7 @@ export function buildFlow(doc) {
     walked.add(e.id);
     hops.push({ edgeId: e.id, from: e.from, to: e.to });
   }
-  return hops;
+  return cut(hops);
 }
 
 /**

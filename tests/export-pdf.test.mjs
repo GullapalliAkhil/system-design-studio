@@ -57,6 +57,24 @@ const shown = (sel) => page.evaluate((s) => getComputedStyle(document.querySelec
 eq(await shown(".topbar"), "none", "the toolbar is not printed");
 eq(await shown(".stage"), "none", "the live canvas is not printed");
 eq(await shown(".panel.left"), "none", "neither panel is printed");
+
+/* With the palette folded away, its handle is the one piece of chrome that
+   is not inside a panel — and it was printing on the page. */
+await page.emulateMedia({ media: "screen" });
+await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+await page.locator('.panel.left .btn[title^="Hide"]').click();
+await page.waitForTimeout(200);
+await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+await page.locator(".sheet").waitFor({ state: "attached" });
+await page.emulateMedia({ media: "print" });
+eq(await shown(".panel-handle"), "none", "nor the handle the folded-away palette leaves behind");
+await page.emulateMedia({ media: "screen" });
+await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+await page.locator(".panel-handle").click();
+await page.waitForTimeout(200);
+await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+await page.locator(".sheet").waitFor({ state: "attached" });
+await page.emulateMedia({ media: "print" });
 eq(await shown(".sheet"), "block", "the sheet is what goes on the page");
 
 /* ── Everything in the document reaches the page ───── */
@@ -208,6 +226,45 @@ const inked = await page.evaluate(() => {
 check(inked.label !== "#f4f7ff", "a white label is re-inked rather than printed invisibly", inked.label);
 eq(inked.note, "rgb(20, 22, 29)", "and the notes print as ink too");
 await shot(page, "export-sheet");
+
+/* ── The file is named after the design ────────────── */
+/* The browser takes the saved file's name, and the running header, from the
+   page title. Left alone it would name every export after the app. */
+eq(await page.title(), "Design Twitter", "the page is titled after the design while it prints");
+
+/* ── A long note flows instead of stranding a heading ── */
+/* `break-inside: avoid` on a section taller than a page cannot be honoured:
+   the browser starts it on a fresh page, and if the heading fits where the
+   body does not, the heading gets a sheet to itself. */
+await page.emulateMedia({ media: "screen" });
+await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+eq(await page.title(), "System Design Studio", "and is handed its own name back afterwards");
+
+await page.evaluate(
+  ([k, long]) => {
+    const d = JSON.parse(localStorage.getItem(k));
+    d.texts[0].text = long;
+    localStorage.setItem(k, JSON.stringify(d));
+  },
+  [DOC_KEY, Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a walkthrough written beside the diagram`).join("\n")]
+);
+await page.reload({ waitUntil: "networkidle" });
+await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+await page.locator(".sheet-notes li").waitFor({ state: "attached" });
+await page.emulateMedia({ media: "print" });
+
+const spread = await page.evaluate(() => {
+  const h = [...document.querySelectorAll(".sheet h2")].find((n) => n.textContent === "Notes");
+  const li = document.querySelector(".sheet-notes li");
+  return { heading: h.getBoundingClientRect().bottom, noteTop: li.getBoundingClientRect().top, noteH: li.getBoundingClientRect().height };
+});
+check(spread.noteH > 1200, "the note under test really is longer than a page", `${spread.noteH.toFixed(0)}px`);
+check(
+  spread.noteTop - spread.heading < 40,
+  "a note longer than a page starts under its heading rather than on the next sheet",
+  `${(spread.noteTop - spread.heading).toFixed(0)}px below it`
+);
+await shot(page, "export-long-note");
 
 /* ── It really does produce a PDF ──────────────────── */
 const file = join(tmpdir(), `sysdesign-export-${process.pid}.pdf`);
